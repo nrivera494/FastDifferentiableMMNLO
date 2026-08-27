@@ -154,13 +154,15 @@ end
 
 """
     stochastic_solve(problem, ensemble; drives=[], rng=nothing,
-                     self_steepening=true)
+                     self_steepening=true, terminal_only=false)
 
 Propagate a stochastic ensemble. Multimode scalar and vector runs support
 shot-noise initial ensembles. Raman and gain Langevin drives are currently
 single-mode only. `self_steepening` controls both the deterministic nonlinear
 prefactor and the distributed Raman kick; its default preserves the historical
-shock-on behavior.
+shock-on behavior. For distributed Raman ensembles, `terminal_only=true`
+retains only the input and output fields while still integrating on the fixed
+solver-step grid.
 """
 function stochastic_solve(problem::PulsePropagationProblem,
                           ensemble::StochasticEnsemble;
@@ -168,7 +170,8 @@ function stochastic_solve(problem::PulsePropagationProblem,
                           rng=nothing,
                           reltol=nothing,
                           abstol=nothing,
-                          self_steepening::Bool=true)
+                          self_steepening::Bool=true,
+                          terminal_only::Bool=false)
     objs = backend_objects(problem)
     nt, nm, ntraj = size(ensemble.uω)
     nt == size(objs.ic.fields, 1) || error("Ensemble grid does not match problem grid.")
@@ -178,12 +181,16 @@ function stochastic_solve(problem::PulsePropagationProblem,
     abstol === nothing || (atol = abstol)
 
     parsed = _stochastic_drives(drives)
+    terminal_only && parsed.gain !== nothing && error(
+        "terminal_only=true is not implemented for GainLangevin drives.")
     if nm > 1 && (parsed.raman !== nothing || parsed.gain !== nothing)
         error("Multimode stochastic propagation currently supports initial-condition noise only.")
     end
     st = if parsed.raman === nothing
+        output_z = terminal_only ?
+            Float64[0.0, objs.fiber.L0] : save_z
         stochastic_solve(objs.fiber, ensemble.uω, objs.ic.dt, objs.sim;
-                                 zsave=save_z, rng=rng,
+                                 zsave=output_z, rng=rng,
                                  linear_gain=problem.solver.linear_gain,
                                  linear_gain_noise=parsed.gain !== nothing,
                                  gain_noise_scale=parsed.gain === nothing ? 0.5 : Float64(parsed.gain.noise_scale),
@@ -195,9 +202,16 @@ function stochastic_solve(problem::PulsePropagationProblem,
         drive = parsed.raman
         fiber_r = _stochastic_fiber_for_raman(objs.fiber, drive)
         sim_r = _stochastic_sim_with_raman(objs.sim, true)
+        integration_z = save_z
+        if terminal_only
+            integration_z, integration_dz = _fixed_stochastic_zsave(
+                objs.fiber.L0, objs.sim.dz)
+            sim_r = _stochastic_sim_fixed_rk4ip(
+                sim_r, integration_dz, true)
+        end
         stochastic_solve_raman(
             fiber_r, ensemble.uω, objs.ic.dt, sim_r;
-            zsave=save_z,
+            zsave=integration_z,
             gamma_eff=drive.gamma_eff === nothing ? nothing : Float64(drive.gamma_eff),
             raman_fraction=_raman_fraction(drive, fiber_r),
             temperature_K=Float64(drive.temperature_K),
@@ -206,12 +220,13 @@ function stochastic_solve(problem::PulsePropagationProblem,
             abstol=Float64(atol),
             noise_scale=Float64(drive.noise_scale),
             include_self_steepening=self_steepening,
+            terminal_only=terminal_only,
             deterministic_stepper=:rk4ip)
     end
     return StochasticTrajectory{Float64}(; z=Float64.(st.z), fields=st.fields,
                                          problem=problem, ensemble=ensemble,
                                          drives=AbstractStochasticDrive[drives...],
-                                         metadata=(; backend=st))
+                                         metadata=(; backend=st, terminal_only))
 end
 
 solve_stochastic(args...; kwargs...) = stochastic_solve(args...; kwargs...)

@@ -400,12 +400,15 @@ function _propagate_ode_raman_driven(fiber::Fiber{T},
                                      include_self_steepening::Bool=true,
                                      keep_noise::Bool=false,
                                      noise_scale::T=one(T),
+                                     terminal_only::Bool=false,
                                      deterministic_stepper::Symbol=:ode) where {T}
     sim.gain_model == 0 ||
         error("Raman stochastic propagation currently supports passive propagation only.")
     nt, nm = size(uω0)
     nm == 1 || error("Raman stochastic propagation currently supports scalar single-mode fields only.")
     length(Cω) == nt || error("Cω must have length Nt.")
+    terminal_only && keep_noise && error(
+        "terminal_only=true cannot be combined with keep_noise=true.")
 
     fiber2 = expand_betas_for_polarization(fiber, sim, nm)
     omega = ifft_frequency_grid(nt, dt)
@@ -431,7 +434,8 @@ function _propagate_ode_raman_driven(fiber::Fiber{T},
     end
 
     nsteps = length(save_z) - 1
-    fields = Array{Complex{T},3}(undef, nt, nm, length(save_z))
+    stored_z = terminal_only ? T[first(save_z), last(save_z)] : collect(save_z)
+    fields = Array{Complex{T},3}(undef, nt, nm, length(stored_z))
     noises = keep_noise ? Array{Complex{T},3}(undef, nt, nm, nsteps) : nothing
     fields[:, :, 1] = forward_fft(uω0, dims=1)
     use_rk4ip = deterministic_stepper === :rk4ip
@@ -471,15 +475,22 @@ function _propagate_ode_raman_driven(fiber::Fiber{T},
         if use_rk4ip
             aw_fixed .+= δaw
             a5 = nothing
-            fields[:, :, s + 1] = forward_fft(aw_fixed, dims=1)
+            if !terminal_only || s == nsteps
+                stored_index = terminal_only ? 2 : s + 1
+                fields[:, :, stored_index] = forward_fft(aw_fixed, dims=1)
+            end
         else
             u_tilde .+= exp.(-d_op .* z1) .* δaw
-            fields[:, :, s + 1] = forward_fft(exp.(d_op .* z1) .* u_tilde, dims=1)
+            if !terminal_only || s == nsteps
+                stored_index = terminal_only ? 2 : s + 1
+                fields[:, :, stored_index] = forward_fft(
+                    exp.(d_op .* z1) .* u_tilde, dims=1)
+            end
         end
     end
-    save_dz = zeros(T, length(save_z))
-    save_dz[2:end] .= diff(save_z)
-    out = PropagationOutput{T}(; z=collect(save_z), fields=fields, dt=dt,
+    save_dz = zeros(T, length(stored_z))
+    save_dz[2:end] .= diff(stored_z)
+    out = PropagationOutput{T}(; z=stored_z, fields=fields, dt=dt,
                                betas=sim_betas, dz=save_dz,
                                t_delay=zeros(T, length(save_z)))
     return out, noises
@@ -604,10 +615,13 @@ function stochastic_solve_raman(fiber::Fiber{T},
                                 include_self_steepening::Bool=true,
                                 keep_noise::Bool=false,
                                 noise_scale::T=one(T),
+                                terminal_only::Bool=false,
                                 deterministic_stepper::Symbol=:ode) where {T}
     nt, nm, ntraj = size(uω_ensemble)
     nm == 1 || error("stochastic_solve_raman currently supports scalar single-mode fields only.")
     save_z = _stochastic_zsave(fiber, sim, zsave)
+    terminal_only && keep_noise && error(
+        "terminal_only=true cannot be combined with keep_noise=true.")
     γ = gamma_eff === nothing ? _default_gamma_eff(fiber, sim, nm) : T(gamma_eff)
     fr = raman_fraction === nothing ? (fiber.fr == zero(T) ? T(0.18) : fiber.fr) : T(raman_fraction)
     spectrum = if Cω !== nothing
@@ -620,7 +634,8 @@ function stochastic_solve_raman(fiber::Fiber{T},
                                 temperature_K=temperature_K)
     end
 
-    out_fields = Array{Complex{T},4}(undef, nt, nm, length(save_z), ntraj)
+    stored_z = terminal_only ? T[first(save_z), last(save_z)] : collect(save_z)
+    out_fields = Array{Complex{T},4}(undef, nt, nm, length(stored_z), ntraj)
     noise_out = keep_noise ? Array{Complex{T},4}(undef, nt, nm, length(save_z) - 1, ntraj) : nothing
     @inbounds for q in 1:ntraj
         out, noises = _propagate_ode_raman_driven(fiber, uω_ensemble[:, :, q],
@@ -630,10 +645,12 @@ function stochastic_solve_raman(fiber::Fiber{T},
                                                   include_self_steepening=include_self_steepening,
                                                   keep_noise=keep_noise,
                                                   noise_scale=noise_scale,
+                                                  terminal_only=terminal_only,
                                                   deterministic_stepper=deterministic_stepper)
         out_fields[:, :, :, q] = out.fields
         noise_out !== nothing && (noise_out[:, :, :, q] = noises)
     end
-    return (; z=save_z, fields=out_fields, Cω=spectrum, gamma_eff=γ,
-            raman_noise=noise_out)
+    return (; z=stored_z, fields=out_fields, Cω=spectrum, gamma_eff=γ,
+            raman_noise=noise_out,
+            integration_z=terminal_only ? collect(save_z) : stored_z)
 end

@@ -6,4 +6,5 @@ using PulsePropagation
     include("macrobend.jl")
     include("scalar_cp_kernels.jl")
     include("self_steepening.jl")
+    include("stochastic_terminal.jl")
 end
