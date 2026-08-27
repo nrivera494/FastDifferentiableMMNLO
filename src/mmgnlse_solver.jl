@@ -445,8 +445,11 @@ function _mmgnlse_solver_cache(parameters)
     beta_operator = _mmgnlse_beta_array(parameters.beta, nt, nm, np, omega)
     c_m_per_ps = 2.99792458e-4
     damp = Float64.(damped_freq_window(nt))
+    nonlinear_omega = parameters.self_steepening ?
+                      omega .+ parameters.omega0 :
+                      fill(parameters.omega0, nt)
     nonlinear_prefactor = reshape(
-        ComplexF64.(1im .* parameters.n2 .* (omega .+ parameters.omega0) ./
+        ComplexF64.(1im .* parameters.n2 .* nonlinear_omega ./
                    c_m_per_ps .* damp), nt, 1, 1)
     nonlinear_active = any(!iszero, nonlinear_prefactor) &&
                        !_mmgnlse_overlap_iszero(parameters.S)

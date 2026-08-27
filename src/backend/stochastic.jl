@@ -397,7 +397,7 @@ function _propagate_ode_raman_driven(fiber::Fiber{T},
                                      reltol::T=T(1e-10),
                                      abstol::T=T(1e-10),
                                      alg=Tsit5(),
-                                     include_self_steepening::Bool=false,
+                                     include_self_steepening::Bool=true,
                                      keep_noise::Bool=false,
                                      noise_scale::T=one(T),
                                      deterministic_stepper::Symbol=:ode) where {T}
@@ -412,11 +412,15 @@ function _propagate_ode_raman_driven(fiber::Fiber{T},
     d_op, sim_betas = calc_d_op(fiber2, sim, nt, dt, omega, zeros(Complex{T}, nt, nm))
     damp = T.(damped_freq_window(nt))
     c = T(2.99792458e-4)
-    n2_prefactor = Complex{T}.(1im .* fiber2.n2 .* (omega .+ 2π * sim.f0) ./ c .* damp)
+    carrier = T(2π) * sim.f0
+    nonlinear_frequency = include_self_steepening ?
+                          omega .+ carrier : fill(carrier, nt)
+    n2_prefactor = Complex{T}.(
+        1im .* fiber2.n2 .* nonlinear_frequency ./ c .* damp)
     fiber3, haw, hbw = raman_model(fiber2, sim, nt, dt)
     srsk = calc_srsk(fiber3, sim, size(fiber3.sr, 1))
     at_noise = zeros(Complex{T}, nt, nm)
-    shock = include_self_steepening ? Complex{T}.((omega .+ T(2π) * sim.f0) ./ (T(2π) * sim.f0)) :
+    shock = include_self_steepening ? Complex{T}.((omega .+ carrier) ./ carrier) :
             ones(Complex{T}, nt)
 
     function rhs!(du_tilde, u_tilde, _, z)
@@ -597,7 +601,7 @@ function stochastic_solve_raman(fiber::Fiber{T},
                                 reltol::T=T(1e-10),
                                 abstol::T=T(1e-10),
                                 alg=Tsit5(),
-                                include_self_steepening::Bool=false,
+                                include_self_steepening::Bool=true,
                                 keep_noise::Bool=false,
                                 noise_scale::T=one(T),
                                 deterministic_stepper::Symbol=:ode) where {T}

@@ -506,7 +506,7 @@ end
 
 """
     MMGNLSEParameters(domain; length, alpha=0, gain=0, beta=TaylorBeta(0),
-                      S, n2, omega0, raman=NoRaman())
+                      S, n2, omega0, raman=NoRaman(), self_steepening=true)
 
 Canonical physical parameters for the new facade. `S` is the spatial overlap
 in `m^-2` (or an explicitly component-resolved overlap); `n2` and `omega0` are
@@ -514,7 +514,9 @@ separate and are never folded into `S`. Raw 4D/8D arrays are defensively
 copied by default. Set `copy_overlap=false` to transfer ownership of a large
 ordinary `Array` without duplicating it; callers must then not mutate that
 array while the parameters are in use. Existing `AbstractOverlap` and CP
-objects are always retained without copying.
+objects are always retained without copying. `self_steepening=true` preserves
+the historical frequency-dependent nonlinear prefactor; set it to `false`
+for source equations that intentionally omit the optical-shock term.
 """
 struct MMGNLSEParameters{D,T,A,G,B,O,N,W,R}
     domain::D
@@ -526,6 +528,7 @@ struct MMGNLSEParameters{D,T,A,G,B,O,N,W,R}
     n2::N
     omega0::W
     raman::R
+    self_steepening::Bool
 end
 
 function MMGNLSEParameters(domain::MMGNLSEDomain;
@@ -537,6 +540,7 @@ function MMGNLSEParameters(domain::MMGNLSEDomain;
                            n2,
                            omega0,
                            raman=NoRaman(),
+                           self_steepening::Bool=true,
                            copy_overlap::Bool=true)
     length_value = float(length)
     n2_value = float(n2)
@@ -579,7 +583,8 @@ function MMGNLSEParameters(domain::MMGNLSEDomain;
     return MMGNLSEParameters{typeof(domain),T,typeof(alpha_specification),
         typeof(gain_specification),typeof(beta_value),typeof(overlap),T,T,typeof(raman)}(
         domain, T(length_value), alpha_specification, gain_specification,
-        beta_value, overlap, T(n2_value), T(omega0_value), raman)
+        beta_value, overlap, T(n2_value), T(omega0_value), raman,
+        self_steepening)
 end
 
 function MMGNLSEParameters(; domain, kwargs...)

@@ -97,7 +97,15 @@ function _mmgnlse_parameters_logical_value(parameters::MMGNLSEParameters)
         n2=parameters.n2,
         omega0=parameters.omega0,
         raman=_mmgnlse_raman_logical_value(parameters.raman),
+        self_steepening=parameters.self_steepening,
     )
+end
+
+# Compatibility checksum for solution archives written before the optional
+# self-steepening field was added. Those archives implicitly mean `true`.
+function _mmgnlse_parameters_logical_value_legacy(parameters::MMGNLSEParameters)
+    value = _mmgnlse_parameters_logical_value(parameters)
+    return NamedTuple{Base.front(keys(value))}(Base.front(values(value)))
 end
 
 """
@@ -118,6 +126,7 @@ function _mmgnlse_parameter_payload(parameters::MMGNLSEParameters)
         "parameter_gain" => _mmgnlse_portable_array(parameters.gain),
         "parameter_n2" => parameters.n2,
         "parameter_omega0" => parameters.omega0,
+        "parameter_self_steepening" => parameters.self_steepening,
     )
     if parameters.domain.time_grid !== nothing
         payload["parameter_time_nt"] = parameters.domain.time_grid.nt
@@ -297,7 +306,9 @@ function _mmgnlse_load_parameters(data)
         S=_mmgnlse_load_overlap(data),
         n2=_mmgnlse_required_payload(data, "parameter_n2"),
         omega0=_mmgnlse_required_payload(data, "parameter_omega0"),
-        raman=_mmgnlse_load_raman(data))
+        raman=_mmgnlse_load_raman(data),
+        self_steepening=haskey(data, "parameter_self_steepening") ?
+            Bool(data["parameter_self_steepening"]) : true)
 end
 
 function _mmgnlse_forward_integration_z(solution::MMGNLSESolution)
@@ -542,15 +553,20 @@ function _mmgnlse_validate_payload_arrays(data, metadata)
     return nothing
 end
 
-function _mmgnlse_select_loaded_parameters(archived, supplied, metadata)
-    archived_checksum = mmgnlse_parameters_checksum(archived)
+function _mmgnlse_select_loaded_parameters(archived, supplied, metadata;
+                                            legacy_self_steepening::Bool=false)
+    checksum(parameters) = legacy_self_steepening ?
+        _canonical_value_checksum(
+            _mmgnlse_parameters_logical_value_legacy(parameters)) :
+        mmgnlse_parameters_checksum(parameters)
+    archived_checksum = checksum(archived)
     _require_checksum_match(
         archived_checksum, get(metadata, "parameters_checksum", nothing),
         "archived MMGNLSE parameters")
     supplied === nothing && return archived, archived_checksum
     supplied isa MMGNLSEParameters || throw(ArgumentError(
         "parameters must be an MMGNLSEParameters object or nothing."))
-    supplied_checksum = mmgnlse_parameters_checksum(supplied)
+    supplied_checksum = checksum(supplied)
     _require_checksum_match(
         supplied_checksum, archived_checksum,
         "supplied MMGNLSE parameters")
@@ -609,9 +625,12 @@ function load_mmgnlse_solution(
     payload = JLD2.load(data)
     _mmgnlse_validate_payload_arrays(payload, metadata)
     archived_parameters = _mmgnlse_load_parameters(payload)
+    legacy_self_steepening =
+        !haskey(payload, "parameter_self_steepening")
     attached_parameters, parameters_checksum =
         _mmgnlse_select_loaded_parameters(
-            archived_parameters, parameters, metadata)
+            archived_parameters, parameters, metadata;
+            legacy_self_steepening)
     kind = String(_mmgnlse_required_payload(
         payload, "solution_kind"))
     get(metadata, "kind", nothing) == kind || throw(ArgumentError(

@@ -5,4 +5,5 @@ using PulsePropagation
     include("checkpointed_adjoint.jl")
     include("macrobend.jl")
     include("scalar_cp_kernels.jl")
+    include("self_steepening.jl")
 end

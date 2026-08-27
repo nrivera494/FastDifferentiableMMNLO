@@ -153,18 +153,22 @@ function _stochastic_fiber_for_raman(fiber::Fiber{T},
 end
 
 """
-    stochastic_solve(problem, ensemble; drives=[], rng=nothing)
+    stochastic_solve(problem, ensemble; drives=[], rng=nothing,
+                     self_steepening=true)
 
 Propagate a stochastic ensemble. Multimode scalar and vector runs support
 shot-noise initial ensembles. Raman and gain Langevin drives are currently
-single-mode only.
+single-mode only. `self_steepening` controls both the deterministic nonlinear
+prefactor and the distributed Raman kick; its default preserves the historical
+shock-on behavior.
 """
 function stochastic_solve(problem::PulsePropagationProblem,
                           ensemble::StochasticEnsemble;
                           drives::AbstractVector=AbstractStochasticDrive[],
                           rng=nothing,
                           reltol=nothing,
-                          abstol=nothing)
+                          abstol=nothing,
+                          self_steepening::Bool=true)
     objs = backend_objects(problem)
     nt, nm, ntraj = size(ensemble.uω)
     nt == size(objs.ic.fields, 1) || error("Ensemble grid does not match problem grid.")
@@ -201,6 +205,7 @@ function stochastic_solve(problem::PulsePropagationProblem,
             reltol=Float64(rtol),
             abstol=Float64(atol),
             noise_scale=Float64(drive.noise_scale),
+            include_self_steepening=self_steepening,
             deterministic_stepper=:rk4ip)
     end
     return StochasticTrajectory{Float64}(; z=Float64.(st.z), fields=st.fields,
