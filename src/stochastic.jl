@@ -14,11 +14,14 @@ Base.@kwdef struct RamanLangevin{T} <: AbstractStochasticDrive
     temperature_K::T = T(300.0)
     gamma_eff::Union{Nothing,T} = nothing
     noise_scale::T = one(T)
+    ordering::Symbol = :legacy
 end
 
 function RamanLangevin(model::Symbol=:system; fraction=nothing,
                        temperature_K=300.0, gamma_eff=nothing,
-                       noise_scale=1.0)
+                       noise_scale=1.0, ordering::Symbol=:legacy)
+    ordering in (:legacy, :wigner) || error(
+        "ordering must be :legacy or :wigner.")
     T = promote_type(typeof(float(temperature_K)), typeof(float(noise_scale)),
                      fraction === nothing ? Float64 : typeof(float(fraction)),
                      gamma_eff === nothing ? Float64 : typeof(float(gamma_eff)))
@@ -26,7 +29,8 @@ function RamanLangevin(model::Symbol=:system; fraction=nothing,
                             fraction=fraction === nothing ? nothing : T(fraction),
                             temperature_K=T(temperature_K),
                             gamma_eff=gamma_eff === nothing ? nothing : T(gamma_eff),
-                            noise_scale=T(noise_scale))
+                            noise_scale=T(noise_scale),
+                            ordering)
 end
 
 Base.@kwdef struct GainLangevin{T} <: AbstractStochasticDrive
@@ -160,7 +164,9 @@ Propagate a stochastic ensemble. Multimode scalar and vector runs support
 shot-noise initial ensembles. Raman and gain Langevin drives are currently
 single-mode only. `self_steepening` controls both the deterministic nonlinear
 prefactor and the distributed Raman kick; its default preserves the historical
-shock-on behavior. For distributed Raman ensembles, `terminal_only=true`
+shock-on behavior. `RamanLangevin(ordering=:wigner)` selects the symmetric
+source normalization `abs(Im(h_R))*(2nth+1)`; the default `:legacy` preserves
+existing results. For distributed Raman ensembles, `terminal_only=true`
 retains only the input and output fields while still integrating on the fixed
 solver-step grid.
 """
@@ -215,6 +221,7 @@ function stochastic_solve(problem::PulsePropagationProblem,
             gamma_eff=drive.gamma_eff === nothing ? nothing : Float64(drive.gamma_eff),
             raman_fraction=_raman_fraction(drive, fiber_r),
             temperature_K=Float64(drive.temperature_K),
+            raman_ordering=drive.ordering,
             rng=rng,
             reltol=Float64(rtol),
             abstol=Float64(atol),
@@ -380,7 +387,8 @@ function _stochastic_raman_added_variance_from_ensemble(problem::PulsePropagatio
     zero_drive = RamanLangevin(drive.model; fraction=drive.fraction,
                                temperature_K=drive.temperature_K,
                                gamma_eff=drive.gamma_eff,
-                               noise_scale=0.0)
+                               noise_scale=0.0,
+                               ordering=drive.ordering)
     rng_total = MersenneTwister(seed_raman)
     report_every = max(1, ntraj ÷ 10)
 
@@ -392,6 +400,7 @@ function _stochastic_raman_added_variance_from_ensemble(problem::PulsePropagatio
                 gamma_eff=zero_drive.gamma_eff === nothing ? nothing : Float64(zero_drive.gamma_eff),
                 raman_fraction=_raman_fraction(zero_drive, fiber_r),
                 temperature_K=Float64(zero_drive.temperature_K),
+                raman_ordering=zero_drive.ordering,
                 rng=MersenneTwister(seed_raman),
                 reltol=Float64(rtol),
                 abstol=Float64(atol),
@@ -412,6 +421,7 @@ function _stochastic_raman_added_variance_from_ensemble(problem::PulsePropagatio
                 gamma_eff=drive.gamma_eff === nothing ? nothing : Float64(drive.gamma_eff),
                 raman_fraction=_raman_fraction(drive, fiber_r),
                 temperature_K=Float64(drive.temperature_K),
+                raman_ordering=drive.ordering,
                 rng=rng_total,
                 reltol=Float64(rtol),
                 abstol=Float64(atol),

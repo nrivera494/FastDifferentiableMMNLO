@@ -7,4 +7,5 @@ using PulsePropagation
     include("scalar_cp_kernels.jl")
     include("self_steepening.jl")
     include("stochastic_terminal.jl")
+    include("raman_wigner_normalization.jl")
 end

@@ -45,11 +45,17 @@ end
 _stochastic_randn(rng) = rng === nothing ? randn() : randn(rng)
 
 """
-    raman_langevin_spectrum(nt, dt, f0, hRω, gamma_eff; temperature_K=300)
+    raman_langevin_spectrum(nt, dt, f0, hRω, gamma_eff;
+                            temperature_K=300, ordering=:legacy)
 
 Return the unshifted finite-grid Raman Langevin spectrum `Cω` used for
-spontaneous Raman driving.  The normalization matches the adjoint Raman
-variance contraction
+spontaneous Raman driving. The historical `ordering=:legacy` convention is
+retained as the default for backward compatibility and evaluates the factor
+`2nth + Θ(+ω)`. For a truncated-Wigner calculation, use `ordering=:wigner`;
+this evaluates the source-normalized symmetric factor `2nth + 1`, following
+`αR = 2abs(Im(hR))` and the Wigner reservoir occupation `nth + 1/2`.
+
+The normalization matches the adjoint Raman variance contraction
 
 ```
 gamma_eff^2 * dz * df_Hz * sum(Cω .* abs2.(fft(Bt)))
@@ -64,9 +70,12 @@ function raman_langevin_spectrum(nt::Integer,
                                  f0::T,
                                  hRω::AbstractVector{Complex{T}},
                                  gamma_eff::T;
-                                 temperature_K::T=T(300.0)) where {T}
+                                 temperature_K::T=T(300.0),
+                                 ordering::Symbol=:legacy) where {T}
     length(hRω) == nt || error("hRω must have length nt.")
     gamma_eff > zero(T) || error("gamma_eff must be positive.")
+    ordering in (:legacy, :wigner) || error(
+        "ordering must be :legacy or :wigner.")
     omega = ifft_frequency_grid(nt, dt)
     hbar = T(1.054571817e-34)
     kb = T(1.380649e-23)
@@ -81,8 +90,10 @@ function raman_langevin_spectrum(nt::Integer,
             x > T(500) ? zero(T) : inv(exp(x) - one(T))
         end
         theta = omega[k] >= T(-1e-10) ? one(T) : zero(T)
+        occupation = ordering === :wigner ?
+                     T(2) * nω + one(T) : T(2) * nω + theta
         cω[k] = (hbar / gamma_eff) * (T(2π) * f0 * T(1e12)) *
-                abs(imag(hRω[kabs])) * (T(2) * nω + theta)
+                abs(imag(hRω[kabs])) * occupation
     end
     return cω
 end
@@ -92,10 +103,12 @@ function raman_langevin_spectrum(nt::Integer,
                                  f0::T,
                                  gamma_eff::T;
                                  raman_fraction::T=T(0.18),
-                                 temperature_K::T=T(300.0)) where {T}
+                                 temperature_K::T=T(300.0),
+                                 ordering::Symbol=:legacy) where {T}
     hRω = agarwal_raman_response(nt, dt, raman_fraction)
     return raman_langevin_spectrum(nt, dt, f0, hRω, gamma_eff;
-                                   temperature_K=temperature_K)
+                                   temperature_K=temperature_K,
+                                   ordering=ordering)
 end
 
 """
@@ -608,6 +621,7 @@ function stochastic_solve_raman(fiber::Fiber{T},
                                 hRω=nothing,
                                 raman_fraction=nothing,
                                 temperature_K::T=T(300.0),
+                                raman_ordering::Symbol=:legacy,
                                 rng=nothing,
                                 reltol::T=T(1e-10),
                                 abstol::T=T(1e-10),
@@ -628,10 +642,12 @@ function stochastic_solve_raman(fiber::Fiber{T},
         T.(Cω)
     elseif hRω !== nothing
         raman_langevin_spectrum(nt, dt, sim.f0, Complex{T}.(hRω), γ;
-                                temperature_K=temperature_K)
+                                temperature_K=temperature_K,
+                                ordering=raman_ordering)
     else
         raman_langevin_spectrum(nt, dt, sim.f0, γ; raman_fraction=fr,
-                                temperature_K=temperature_K)
+                                temperature_K=temperature_K,
+                                ordering=raman_ordering)
     end
 
     stored_z = terminal_only ? T[first(save_z), last(save_z)] : collect(save_z)
@@ -651,6 +667,7 @@ function stochastic_solve_raman(fiber::Fiber{T},
         noise_out !== nothing && (noise_out[:, :, :, q] = noises)
     end
     return (; z=stored_z, fields=out_fields, Cω=spectrum, gamma_eff=γ,
+            raman_ordering,
             raman_noise=noise_out,
             integration_z=terminal_only ? collect(save_z) : stored_z)
 end
