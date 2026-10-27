@@ -878,9 +878,10 @@ embedded RK4IP error controller; in that case `dz` is the initial step and
 control and adaptive stepping do not apply to CPU, Tsit5, or adjoint paths.
 
 Pass `bend=Macrobend(coupling, profile)` to add z-dependent linear bend
-coupling (CPU, Float64, fixed step). With `RK4IP()` the linear half step is
-diagonalized per frequency; any other ODE method integrates the full
-right-hand side and serves as a reference.
+coupling (Float64, fixed step). With `RK4IP()` the linear half step is
+diagonalized per frequency; on the CPU any other ODE method integrates the
+full right-hand side and serves as a reference. The CUDA backends support
+bends for a spatial CP overlap and one polarization.
 """
 function solve_mmgnlse(initial_field, parameters::MMGNLSEParameters, dz;
                        method=RK4IP(), saveat=nothing, backend=:cpu,
@@ -899,11 +900,17 @@ function solve_mmgnlse(initial_field, parameters::MMGNLSEParameters, dz;
     if bend !== nothing
         bend isa Macrobend || throw(ArgumentError(
             "bend must be a Macrobend or nothing."))
-        backend === :cpu && precision === :float64 && !adaptive ||
-            throw(ArgumentError(
-                "Macrobend coupling requires backend=:cpu, precision=:float64, " *
-                "and adaptive=false."))
-        return _mmgnlse_solve_bend(field, parameters, step, saveat, method, bend)
+        precision === :float64 && !adaptive || throw(ArgumentError(
+            "Macrobend coupling requires precision=:float64 and adaptive=false."))
+        backend === :cpu &&
+            return _mmgnlse_solve_bend(field, parameters, step, saveat, method, bend)
+        selected_backend = _mmgnlse_validate_solver_backend(backend, parameters)
+        selected_backend in (:cuda, :cuda_cp_optimized, :cuda_optimized) &&
+            method isa RK4IP || throw(ArgumentError(
+                "GPU macrobend coupling requires RK4IP() and backend=:cuda, " *
+                ":cuda_cp_optimized, or :cuda_optimized."))
+        return _mmgnlse_solve_cuda_bend(field, parameters, step; bend, saveat,
+                                        device, synchronize, backend=selected_backend)
     end
     precision in (:float64, :mixed) || throw(ArgumentError(
         "precision must be :float64 or :mixed; got $(repr(precision))."))

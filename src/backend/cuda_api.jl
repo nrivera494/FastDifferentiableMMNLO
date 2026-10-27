@@ -81,6 +81,11 @@ function _mmgnlse_solve_cuda(args...; backend=:cuda, kwargs...)
         "solve_mmgnlse(...; backend=$(repr(backend)))")
 end
 
+function _mmgnlse_solve_cuda_bend(args...; backend=:cuda, kwargs...)
+    _cuda_unavailable_error(
+        "solve_mmgnlse(...; bend=..., backend=$(repr(backend)))")
+end
+
 function _mmgnlse_solve_adjoint_cuda(args...; backend=:cuda, kwargs...)
     _cuda_unavailable_error(
         "solve_adjoint(...; backend=$(repr(backend)))")

@@ -3438,3 +3438,4 @@ function PulsePropagation._mmgnlse_solve_cuda(
 end
 
 include("mmgnlse_cuda_adjoint.jl")
+include("mmgnlse_cuda_bend.jl")
