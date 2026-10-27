@@ -679,6 +679,13 @@ function solve_adjoint(lambda_terminal::AbstractArray{<:Number,3},
                        synchronize::Bool=true,
                        adjoint_mode::Symbol=:continuous,
                        checkpoint_stride=:auto)
+    if forward_solution isa MMGNLSESolution &&
+       forward_solution.cache isa NamedTuple &&
+       hasproperty(forward_solution.cache, :bend)
+        throw(ArgumentError(
+            "solve_adjoint does not yet include Macrobend coupling; the " *
+            "adjoint would silently use the straight fiber."))
+    end
     selected_adjoint_mode = _mmgnlse_validate_adjoint_mode(adjoint_mode)
     selected_backend = _mmgnlse_validate_solver_backend(backend, parameters)
     selected_backend === :cuda_cp_symmetric_experimental &&

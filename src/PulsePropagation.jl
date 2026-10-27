@@ -37,6 +37,7 @@ include("mmgnlse_cp.jl")
 include("mmgnlse_fibers.jl")
 include("mmgnlse_cache.jl")
 include("mmgnlse_solver.jl")
+include("mmgnlse_bend.jl")
 include("experimental_full_field.jl")
 include("mmgnlse_vjp.jl")
 include("mmgnlse_adjoint_stochastic.jl")
@@ -120,6 +121,22 @@ export TimeGrid,
        MMGNLSEAdjointSolution,
        MMGNLSEStochasticSolution,
        solve_mmgnlse,
+       elasto_optic_bend_factor,
+       bend_dipole_matrices,
+       compute_fiber_modes,
+       BendCoupling,
+       bend_coupling_matrix,
+       bend_local_modes,
+       bend_local_fields,
+       PiecewiseCurvature,
+       UniformBend,
+       BumpCurvature,
+       ShaperSpline,
+       shaper_curvature,
+       shaper_arc_length,
+       curvature_vector,
+       discretize_curvature,
+       Macrobend,
        StrangSplit,
        ComposedStrang4,
        FullFieldMMGNLSEParameters,

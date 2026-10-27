@@ -876,6 +876,11 @@ nonlinear right-hand side in `ComplexF32`. Set `adaptive=true` to use the
 embedded RK4IP error controller; in that case `dz` is the initial step and
 `reltol`, `abstol`, `dzmin`, and `dzmax` control accepted steps. Precision
 control and adaptive stepping do not apply to CPU, Tsit5, or adjoint paths.
+
+Pass `bend=Macrobend(coupling, profile)` to add z-dependent linear bend
+coupling (CPU, Float64, fixed step). With `RK4IP()` the linear half step is
+diagonalized per frequency; any other ODE method integrates the full
+right-hand side and serves as a reference.
 """
 function solve_mmgnlse(initial_field, parameters::MMGNLSEParameters, dz;
                        method=RK4IP(), saveat=nothing, backend=:cpu,
@@ -886,10 +891,20 @@ function solve_mmgnlse(initial_field, parameters::MMGNLSEParameters, dz;
                        abstol::Real=1e-12,
                        dzmin::Real=0.0,
                        dzmax::Real=Inf,
-                       maxiters::Integer=10^7)
+                       maxiters::Integer=10^7,
+                       bend=nothing)
     field = _mmgnlse_validate_initial_field(initial_field, parameters)
     step = Float64(dz)
     isfinite(step) && step > 0 || throw(ArgumentError("dz must be finite and positive."))
+    if bend !== nothing
+        bend isa Macrobend || throw(ArgumentError(
+            "bend must be a Macrobend or nothing."))
+        backend === :cpu && precision === :float64 && !adaptive ||
+            throw(ArgumentError(
+                "Macrobend coupling requires backend=:cpu, precision=:float64, " *
+                "and adaptive=false."))
+        return _mmgnlse_solve_bend(field, parameters, step, saveat, method, bend)
+    end
     precision in (:float64, :mixed) || throw(ArgumentError(
         "precision must be :float64 or :mixed; got $(repr(precision))."))
     selected_backend = _mmgnlse_validate_solver_backend(backend, parameters)
