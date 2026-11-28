@@ -121,7 +121,8 @@ MMGNLSEParameters(domain; length, beta, S, n2, omega0,
   `SampledBeta`.
 - `raman`: `NoRaman()`, `AgarwalRaman()` (one response) or
   `AnisotropicRaman()` (isotropic `h_a` and anisotropic `h_b`; the default of
-  `Silica()`).
+  `Silica()`). The kernels are time samples, biased when dt ≳ 5 fs;
+  `BandLimited(AnisotropicRaman())` uses the analytic spectrum instead.
 - `alpha`, `gain`: power loss and gain in 1/m, scalars or arrays broadcast to
   `(frequency, mode, polarization, z-samples)`.
 - Pulses: `gaussian_pulse(domain, nmodes; peak_power, fwhm, mode=1,

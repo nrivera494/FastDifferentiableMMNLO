@@ -439,6 +439,11 @@ function _mmgnlse_raman_kernels(parameters, ::Type{T}=Float64) where {T<:Abstrac
         return (ha=Complex{T}[], hb=Complex{T}[], fraction=zero(T))
     nt > 1 || throw(ArgumentError("Raman response requires a temporal grid."))
     dt = parameters.domain.time_grid.dt
+    if parameters.raman isa BandLimited
+        spectra = _raman_band_limited_kernels(parameters.raman, _mmgnlse_raw_omega(parameters))
+        return (ha=Complex{T}.(spectra.ha), hb=Complex{T}.(spectra.hb),
+                fraction=T(raman_fraction(parameters.raman)))
+    end
     lag = dt .* collect(0:nt-1)
     response = raman_response(parameters.raman, lag)
     ha = Complex{T}.(ifft(response.ha, 1) .* (nt * dt))

@@ -280,6 +280,12 @@ Every correction that changes numbers relative to v0 is listed under
   derivative with respect to the GRIN core radius (β and the exact `k0 NA/a`
   scaling of the overlap) matches a Richardson-extrapolated finite difference
   of the whole pipeline (rebuild the fiber, propagate) to 2e-5.
+- **`BandLimited(raman)`**: Raman kernels from the analytic spectra of the
+  oscillator and boson-peak responses at the grid frequencies (exact `∫h`,
+  exact resolved response), instead of time samples; agrees with the sampled
+  kernels on fine grids (5e-3 below 25 THz at dt ≈ 0.5 fs) and removes their
+  coarse-grid bias. Runs through the FFT nodal path (the streaming recursion
+  is exact for sampled kernels only).
 - **`HomodyneQuadrature(local_oscillator; phase)`** observable,
   `Re(exp(−iφ) Σ conj(L) B)` in photon units (vacuum variance 1/4).
 - **Detection.** `photon_statistics(ensemble, filters...; efficiency)` gives
@@ -302,15 +308,15 @@ Every correction that changes numbers relative to v0 is listed under
 
 ### Known issues
 
-- **Raman kernels are not renormalized on coarse time grids.** The response
-  is sampled in time, so its discrete spectrum at zero frequency departs from
-  ∫h when the oscillation (period 2πτ₁ ≈ 77 fs) is under-resolved. For
+- **Sampled Raman kernels are biased on coarse time grids.** The default
+  kernels are time samples of the response, so their spectrum departs from
+  the model when the oscillation (period 2πτ₁ ≈ 77 fs) is under-resolved: for
   `AnisotropicRaman` the discrete `H_a(0)` is 0.256 at dt ≈ 31 fs (instead of
-  0.75), 0.748 at 2 fs and 0.7499 at 0.5 fs; the total Raman DC response, and
-  hence the effective nonlinearity, is biased on coarse grids. Results at
-  dt ≲ 3 fs are unaffected at the percent level. A band-limited (analytic
-  spectrum) discretization is a candidate change; it would alter coarse-grid
-  results, so it is not applied silently.
+  0.75), 0.748 at 2 fs and 0.7499 at 0.5 fs, which biases the total Raman DC
+  response and hence the effective nonlinearity on coarse grids. This is the
+  v0 behaviour and stays the default; results at dt ≲ 3 fs are unaffected at
+  the percent level. `raman=BandLimited(AnisotropicRaman())` (new) uses the
+  analytic spectrum at the grid frequencies instead, exact on any grid.
 
 ### Removed
 

@@ -339,6 +339,43 @@ raman_fraction(::NoRaman) = 0.0
 raman_fraction(response::AbstractRamanResponse) = response.fraction
 
 """
+    BandLimited(raman)
+
+`raman` (`AgarwalRaman` or `AnisotropicRaman`) discretized by its analytic
+spectrum at the grid frequencies instead of by time samples. The sampled
+kernel's spectrum departs from the model when the oscillation (period
+2πτ₁ ≈ 77 fs) is under-resolved: its zero-frequency value is 0.26 instead of
+0.75 for `h_a` at dt ≈ 31 fs. The band-limited kernel has the exact `∫h` and
+the exact response at every resolved frequency on any grid. The two agree on
+fine grids (dt ≲ 3 fs).
+"""
+struct BandLimited{R<:AbstractRamanResponse} <: AbstractRamanResponse
+    response::R
+    function BandLimited(response::R) where {R<:AbstractRamanResponse}
+        response isa Union{AgarwalRaman,AnisotropicRaman} || throw(ArgumentError(
+            "BandLimited wraps AgarwalRaman or AnisotropicRaman."))
+        return new{R}(response)
+    end
+end
+raman_fraction(response::BandLimited) = raman_fraction(response.response)
+raman_response(response::BandLimited, t::AbstractVector{<:Real}) =
+    raman_response(response.response, t)
+
+# Analytic spectra ∫h(t) exp(iωt) dt of the unit-integral responses (ω in rad/ps).
+_raman_oscillator_spectrum(tau1, tau2, omega) =
+    (tau1^2 + tau2^2) / (tau1^2 * tau2^2) / ((1 / tau2 - im * omega)^2 + 1 / tau1^2)
+_raman_boson_spectrum(taub, omega) =
+    (s = 1 / taub - im * omega; (2taub / s - 1 / s^2) / taub^2)
+
+function _raman_band_limited_kernels(response::BandLimited, omega)
+    r = response.response
+    oscillator = _raman_oscillator_spectrum.(r.tau1, r.tau2, omega)
+    r isa AgarwalRaman && return (ha=oscillator, hb=zero(oscillator))
+    boson = _raman_boson_spectrum.(r.taub, omega)
+    return (ha=r.fa .* oscillator, hb=r.fc .* oscillator .+ r.fb .* boson)
+end
+
+"""
     raman_response(response, t)
 
 Construct causal Raman response samples on a time vector `t` in picoseconds.

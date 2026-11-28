@@ -7,6 +7,7 @@ using PulsePropagation
     include("scalar_cp_kernels.jl")
     include("self_steepening.jl")
     include("raman_wigner_normalization.jl")
+    include("raman_band_limited.jl")
     include("regression.jl")
     include("precision.jl")
     include("nodal.jl")
