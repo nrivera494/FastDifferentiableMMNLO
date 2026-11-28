@@ -20,4 +20,5 @@ using PulsePropagation
     include("dense_kernel.jl")
     include("sensitivity.jl")
     include("vector_fd.jl")
+    include("vector_fd_integration.jl")
 end

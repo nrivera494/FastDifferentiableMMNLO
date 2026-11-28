@@ -81,6 +81,28 @@ _vm_conv(H, x) = fft(H .* ifft(x, 1), 1)
         @test g.beta.coefficients[1, :] ≈ g.modes.beta0 rtol=1e-14
     end
 
+    @testset "first-order splitting against the exact Maxwell roots" begin
+        for (a, NA) in ((52.5e-6, 0.22), (25e-6, 0.12))
+            fiber = StepIndex(; lambda0=1550e-9, core_radius=a, NA)
+            props = compute_fiber_properties(fiber, Silica(), 12; polarization=:vector,
+                                             beta_order=2, dispersion_samples=5)
+            nc = silica_refractive_index(1550e-9)
+            exact = exact_step_index_vector_modes(a, nc, sqrt(nc^2 - NA^2), 1550e-9)
+            scalar = props.modes.scalar_labels
+            for (v, label) in enumerate(props.modes.labels)
+                lp = scalar[findfirst(l -> (l.l, l.m) == label.lp, scalar)]
+                reference = exact[findfirst(x -> x.family == label.family && x.l == label.l &&
+                                                 x.m == label.m, exact)].beta -
+                            _VM._step_beta(fiber, Silica(), lp, 1550e-9)
+                if label.family === :TE
+                    @test abs(reference) < 1e-6 && props.modes.delta_beta0[v] == 0
+                else
+                    @test props.modes.delta_beta0[v] ≈ reference rtol=1e-2   # 0.1–0.5 %
+                end
+            end
+        end
+    end
+
     rng = MersenneTwister(3)
     nt, Q = 64, 7
     kernels = (ha=ComplexF64.(fft(exp.(-(0:nt-1) ./ 3) .* sin.((0:nt-1) ./ 2))) ./ 4,

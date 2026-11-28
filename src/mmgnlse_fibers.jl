@@ -340,8 +340,10 @@ end
 
 mode_grid(properties::FiberProperties) =
     (x=properties.modes.x, y=properties.modes.y)
-mode_fields(properties::FiberProperties) = properties.modes.fields
-propagation_constants(properties::FiberProperties) = properties.modes.beta0
+mode_fields(properties::FiberProperties) = _mode_data_fields(properties.modes)
+propagation_constants(properties::FiberProperties) = _mode_data_beta(properties.modes)
+_mode_data_fields(modes) = modes.fields
+_mode_data_beta(modes) = modes.beta0
 spatial_overlap(properties::FiberProperties) =
     properties.S isa SpatialOverlap ? properties.S.values : properties.S
 
@@ -1398,7 +1400,13 @@ custom profiles use `:FD`. `polarization=:linear` records two independent
 linear x/y components while retaining the same scalar spatial modes and `S`.
 `polarization=:vector` (GRIN with `:LP`, StepIndex) builds weak-guidance
 vector modes: `num_modes` then counts vector modes, two per scalar LP mode,
-and must end on a complete LP group; `S` is a `VectorNodalOverlap`.
+and must end on a complete LP group; `S` is a `VectorNodalOverlap`. With
+`mode_solver=:full_vector` the modes come from the full-vector
+finite-difference solver (`solve_vector_modes`, any fiber type) on a
+`vector_grid_size`² grid of half-width `vector_half_width` (default: sized for
+the least-confined mode at the reddest dispersion sample); β is sampled with
+full-vector solves on that same grid, the overlap holds all three field
+components, and `props.modes` is the carrier `VectorFDModes`.
 
 `overlap_representation=:auto` (the default) evaluates the overlap exactly
 and picks the faster representation: dense `S` for up to 10 GRIN, 16
@@ -1447,10 +1455,21 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                                   arpack_tol::Real=1e-10,
                                   arpack_maxiter::Integer=5000,
                                   arpack_ncv=nothing,
-                                  tracking_padding::Integer=2)
+                                  tracking_padding::Integer=2,
+                                  mode_solver::Symbol=:auto,
+                                  vector_grid_size::Integer=160,
+                                  vector_half_width=nothing)
     num_modes > 0 || throw(ArgumentError("num_modes must be positive."))
     polarization_value = _normalize_polarization(polarization)
     vector = polarization_value === :vector
+    mode_solver in (:auto, :weak_guidance, :full_vector) || throw(ArgumentError(
+        "mode_solver must be :auto, :weak_guidance or :full_vector."))
+    if mode_solver === :full_vector
+        vector || throw(ArgumentError("mode_solver=:full_vector needs polarization=:vector."))
+        return _full_vector_fiber_properties(fiber, material, num_modes; beta_order,
+            dispersion_span, dispersion_samples, dispersion_fit_order,
+            grid_size=vector_grid_size, half_width=vector_half_width)
+    end
     overlap_representation === nothing && (overlap_representation = :auto)
     vector && overlap_representation === :auto && (overlap_representation = :quadrature)
     if vector

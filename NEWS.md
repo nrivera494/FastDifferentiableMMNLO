@@ -216,9 +216,30 @@ Every correction that changes numbers relative to v0 is listed under
   convention, stored LP signs recovered by overlap) with first-order
   polarization corrections to β at every dispersion sample: closed forms for
   step-index and parabolic GRIN, reproducing independent values for the
-  105 μm, NA 0.22 fiber to 3e-6 (TE₀₁ 0, HE₂₁ −0.2178, TM₀₁ −0.4176 m⁻¹). One
+  105 μm, NA 0.22 fiber to 3e-6 (TE₀₁ 0, HE₂₁ −0.2178, TM₀₁ −0.4176 m⁻¹) and
+  the exact Maxwell splittings to 0.1–0.5 %. One
   amplitude per vector mode (no `:polarization` axis); `VectorModeData` holds
   the Cartesian fields and the orthogonal LP×x/y map.
+- **Full-vector mode solver**, `solve_vector_modes(fiber, material, λ;
+  nmodes, grid_size, half_width)`: the Fallahkhair–Li–Murphy transverse-H
+  finite-difference formulation with tensor subpixel smoothing (exact
+  circle–cell fractions, so β is smooth in the core radius), shift-invert
+  Arpack, power-normalized E and H (all three components) and a power Gram
+  check. It works for `StepIndex`, `GRIN`, `IndexProfile` and callable
+  `n(x, y, λ)`. Against the exact HE/EH/TE/TM step-index roots
+  (`exact_step_index_vector_modes`) the effective index converges at second
+  order (for example 2.6e-5 → 1.6e-5 from a/32 to a/43 at NA 0.45).
+  **Differentiable:** `vector_mode_derivatives` gives dβ/d(core radius, NA,
+  wavelength) by implicit differentiation with left eigenvectors and
+  degenerate-group perturbation theory (1e-7–1e-8 against finite differences
+  of the full solver on the same grid), and `vector_mode_betas` has a
+  ChainRules `rrule` (Zygote gradients agree to 1e-10).
+  `compute_fiber_properties(...; polarization=:vector, mode_solver=:full_vector)`
+  samples the dispersion with full-vector solves on one grid and builds a
+  three-component `VectorNodalOverlap` with `(n/n_ref)²` weights; propagation,
+  adjoints, ensembles and `quantum_covariance` run on it. Built in a separate
+  worktree by a sub-agent and merged. Limits: uniform grids, bound modes only
+  (no PML), the square grid splits HE₂₁ pairs at first order in the cell size.
 - **`VectorNodalOverlap`**: vector modes on quadrature nodes (two or three
   Cartesian components, real or complex), with the isotropic Kerr tensor and
   both Raman channels (`h_a`, `h_b`) evaluated locally and their analytic

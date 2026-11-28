@@ -1353,3 +1353,45 @@ function exact_step_index_vector_modes(core_radius::Real, n_core::Real, n_clad::
     sort!(modes; by=mode -> -mode.beta)
     return modes
 end
+
+# -- Full-vector modes in compute_fiber_properties ------------------------------
+
+_mode_data_fields(modes::VectorFDModes) = modes.E
+_mode_data_beta(modes::VectorFDModes) = modes.beta
+
+# Full-vector modes, dispersion and overlap: every dispersion sample is a
+# full-vector solve on the carrier's grid; modes keep their β order (degenerate
+# partners share β, so swaps inside a group do not matter).
+function _full_vector_fiber_properties(fiber, material, num_modes; beta_order,
+                                       dispersion_span, dispersion_samples,
+                                       dispersion_fit_order, grid_size, half_width)
+    offsets, omega0 = _dispersion_offsets(fiber.lambda0, beta_order, dispersion_span,
+                                          dispersion_samples)
+    wavelengths = [2pi * _FIBER_C_M_PER_PS / (omega0 + offset) for offset in offsets]
+    if half_width === nothing && fiber isa Union{GRIN,StepIndex}
+        half_width = _vfd_default_half_width(fiber, material, maximum(wavelengths), num_modes)
+    end
+    samples = zeros(length(offsets), num_modes)
+    carrier = nothing
+    for (k, wavelength) in enumerate(wavelengths)
+        modes = solve_vector_modes(fiber, material, wavelength; nmodes=num_modes,
+                                   grid_size, half_width)
+        length(modes.beta) == num_modes || throw(ArgumentError(
+            "The full-vector solver found $(length(modes.beta)) guided modes at " *
+            "$(wavelength) m; requested $num_modes."))
+        samples[k, :] .= modes.beta
+        iszero(offsets[k]) && (carrier = modes)
+    end
+    beta = _fit_taylor_beta(offsets, samples, beta_order, dispersion_fit_order)
+    nodal = vector_fd_nodal_values(carrier)
+    overlap = VectorNodalOverlap(nodal.values, nodal.weights;
+        description="full-vector FD, $(length(carrier.x))² cells, $(length(nodal.weights)) nodes")
+    config = (profile=_profile_kind(fiber), material=Symbol(nameof(typeof(material))),
+              lambda0=fiber.lambda0, num_modes=num_modes, polarization=:vector,
+              mode_solver=:full_vector, beta_order, dispersion_span=float(dispersion_span),
+              dispersion_samples, dispersion_fit_order,
+              grid=(n=length(carrier.x), half_width=half_width),
+              overlap=(representation=:vector_quadrature, requested=:auto))
+    return FiberProperties(beta, overlap, _material_raman(material), carrier, config,
+                           _material_n2(material), omega0)
+end

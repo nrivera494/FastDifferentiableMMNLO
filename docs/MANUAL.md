@@ -77,6 +77,16 @@ choice, including the overlap representation actually used.
   `props.modes` is a `VectorModeData` (Cartesian fields, `labels`,
   `vector_to_lp` map with `a_LP = U a_vector`, `delta_beta0`).
 
+**Full-vector modes.** `solve_vector_modes(fiber, material, λ; nmodes,
+grid_size, half_width)` solves the full vector eigenproblem (transverse-H
+finite differences, subpixel smoothing) for step-index, GRIN, sampled or
+callable profiles, returning power-normalized E and H (`VectorFDModes`).
+`vector_mode_derivatives` and the `rrule` of `vector_mode_betas` give
+dβ/d(core radius, NA, wavelength) by implicit differentiation, and
+`exact_step_index_vector_modes` gives exact step-index references. Pass
+`mode_solver=:full_vector` (with `polarization=:vector`) to
+`compute_fiber_properties` to propagate in these modes.
+
 ## 4. Overlap representations
 
 | Representation | Exact | Memory | Use |
