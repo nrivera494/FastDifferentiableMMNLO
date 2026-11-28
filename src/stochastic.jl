@@ -14,12 +14,12 @@ Base.@kwdef struct RamanLangevin{T} <: AbstractStochasticDrive
     temperature_K::T = T(300.0)
     gamma_eff::Union{Nothing,T} = nothing
     noise_scale::T = one(T)
-    ordering::Symbol = :legacy
+    ordering::Symbol = :wigner
 end
 
 function RamanLangevin(model::Symbol=:system; fraction=nothing,
                        temperature_K=300.0, gamma_eff=nothing,
-                       noise_scale=1.0, ordering::Symbol=:legacy)
+                       noise_scale=1.0, ordering::Symbol=:wigner)
     ordering in (:legacy, :wigner) || error(
         "ordering must be :legacy or :wigner.")
     T = promote_type(typeof(float(temperature_K)), typeof(float(noise_scale)),
@@ -164,9 +164,10 @@ Propagate a stochastic ensemble. Multimode scalar and vector runs support
 shot-noise initial ensembles. Raman and gain Langevin drives are currently
 single-mode only. `self_steepening` controls both the deterministic nonlinear
 prefactor and the distributed Raman kick; its default preserves the historical
-shock-on behavior. `RamanLangevin(ordering=:wigner)` selects the symmetric
-source normalization `abs(Im(h_R))*(2nth+1)`; the default `:legacy` preserves
-existing results. For distributed Raman ensembles, `terminal_only=true`
+shock-on behavior. `RamanLangevin()` uses the symmetric (Wigner) source
+normalization `abs(Im(h_R))*(2nth+1)` with its finite DC limit;
+`RamanLangevin(ordering=:legacy)` reproduces v0.1.0, which halved the
+zero-point Raman noise. For distributed Raman ensembles, `terminal_only=true`
 retains only the input and output fields while still integrating on the fixed
 solver-step grid.
 """
