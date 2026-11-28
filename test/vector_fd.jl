@@ -247,6 +247,37 @@ _vfd_maxerr(err) = maximum(abs, values(err))
         @test isapprox(fallback, reference; rtol=1e-8)
     end
 
+    # The discrete derivatives are exact for the discrete problem; against the
+    # continuum they converge cleanly in λ and NA, while ∂β/∂a carries the
+    # slope of an O(h²) sawtooth in the smoothing error (period h in a), here
+    # about 1-2% at h = a/32.
+    @testset "derivatives vs exact continuum derivatives" begin
+        λ = 1.55e-6
+        a, NA = 2.2e-6, 0.45
+        function exact_lp11_beta(R, A, lam)
+            ex = exact_step_index_vector_modes(StepIndex(lambda0=lam, core_radius=R, NA=A),
+                                               Silica(), lam)
+            pick(f, l) = first(m.beta for m in ex if m.family == f && m.l == l && m.m == 1)
+            return [pick(:HE, 1), pick(:TE, 0), pick(:HE, 2), pick(:TM, 0)]
+        end
+        δ = 1e-6
+        exact_R = (exact_lp11_beta(a * (1 + δ), NA, λ) .- exact_lp11_beta(a * (1 - δ), NA, λ)) ./ (2δ * a)
+        exact_NA = (exact_lp11_beta(a, NA * (1 + δ), λ) .- exact_lp11_beta(a, NA * (1 - δ), λ)) ./ (2δ * NA)
+        exact_λ = (exact_lp11_beta(a, NA, λ * (1 + δ)) .- exact_lp11_beta(a, NA, λ * (1 - δ))) ./ (2δ * λ)
+        d = vector_mode_derivatives(StepIndex(lambda0=λ, core_radius=a, NA=NA), Silica(), λ;
+                                    nmodes=6, grid_size=192, half_width=6.6e-6)
+        id = _vfd_lp11_identify(d.modes)
+        family(v) = [(v[1] + v[2]) / 2, v[id.te], sum(v[id.he21]) / 2, v[id.tm]]
+        @test maximum(abs.(family(d.dbeta_dwavelength) ./ exact_λ .- 1)) < 1e-4
+        @test maximum(abs.(family(d.dbeta_dNA) ./ exact_NA .- 1)) < 1e-2
+        @test maximum(abs.(family(d.dbeta_dcore_radius) ./ exact_R .- 1)) < 4e-2
+        # staircase cells give a zero radius derivative on a fixed grid
+        stair = vector_mode_derivatives(StepIndex(lambda0=λ, core_radius=a, NA=NA), Silica(), λ;
+                                        nmodes=2, grid_size=64, half_width=6.6e-6,
+                                        smoothing=:staircase)
+        @test all(iszero, stair.dbeta_dcore_radius)
+    end
+
     @testset "rrule through Zygote" begin
         λ = 1.55e-6
         a, NA = 2.2e-6, 0.45
