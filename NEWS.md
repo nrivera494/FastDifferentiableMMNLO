@@ -71,6 +71,20 @@ Every correction that changes numbers relative to v0 is listed under
   - The discrete adjoint now replays the forward map with the same kernels
     as the forward solve.
 
+- **`NodalOverlap`**: an overlap given by real mode values `V` at spatial
+  nodes and node weights `w`, `S[l,m,n,p] = Σ_q w_q V_lq V_mq V_nq V_pq`.
+  - What it covers: an exact quadrature of real modes, a tied real CP
+    (`NodalOverlap(cp)`), or a fitted positive rule.
+  - How it is evaluated: the Kerr and Raman terms are local at the nodes, for
+    one polarization or x/y with the package's isotropic coefficients.
+  - Forward solve and discrete adjoint have hand-derived VJPs and work in
+    Float32 or Float64. Tsit5 and the continuous adjoint use allocating
+    fallbacks.
+  - Tests: it matches the dense tensor built from the same nodes to 1e-12
+    forward and 1e-11 in the adjoint, under all three Raman models.
+  - It is the base for the fast quadrature kernel, vector modes and the
+    multimode Raman noise bath. CUDA does not support it yet.
+
 ### Added (previously only on unpublished branches)
 
 - Macrobend coupling `Q(z, ω)` (`BendCoupling`, `Macrobend`, curvature

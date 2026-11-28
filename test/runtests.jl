@@ -9,4 +9,5 @@ using PulsePropagation
     include("raman_wigner_normalization.jl")
     include("regression.jl")
     include("precision.jl")
+    include("nodal.jl")
 end

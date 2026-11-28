@@ -20,6 +20,7 @@ include("mmgnlse_cache.jl")
 include("mmgnlse_scalar_cp_kernels.jl")
 include("mmgnlse_solver.jl")
 include("engine.jl")
+include("nodal.jl")
 include("mmgnlse_bend.jl")
 include("experimental_full_field.jl")
 include("mmgnlse_vjp.jl")
@@ -39,6 +40,8 @@ export TimeGrid,
        SampledBeta,
        beta_order,
        SpatialOverlap,
+       NodalOverlap,
+       nodal_overlap_tensor,
        ComponentOverlap,
        NoRaman,
        AgarwalRaman,
