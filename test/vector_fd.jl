@@ -147,6 +147,35 @@ _vfd_maxerr(err) = maximum(abs, values(err))
                                          half_width=8e-6, orthogonalize=true)
         @test maximum(abs, orthonormal.gram - I) < 1e-12
         @test orthonormal.beta == modes.beta
+        # Degenerate pairs are x-mirror eigenvectors: x-polarized HE11 first.
+        ex2(k) = sum(abs2, modes.E[:, :, 1, k])
+        ey2(k) = sum(abs2, modes.E[:, :, 2, k])
+        @test ex2(1) > 10ey2(1) && ey2(2) > 10ex2(2)
+        mirror_x(F) = reverse(F; dims=2)            # x -> -x on the cell grid
+        for k in (7, 9, 11)                          # EH11, HE31, HE12 pairs
+            Ea, Eb = modes.E[:, :, 1, k], modes.E[:, :, 1, k + 1]
+            # E_x is odd under the x mirror for parity +1 (polar vector), even for -1
+            pa = sum(Ea .* mirror_x(Ea)) / sum(abs2, Ea)
+            pb = sum(Eb .* mirror_x(Eb)) / sum(abs2, Eb)
+            @test isapprox(abs(pa), 1; atol=1e-8) && isapprox(abs(pb), 1; atol=1e-8)
+            @test sign(real(pa)) == -sign(real(pb))
+        end
+    end
+
+    @testset "symmetry completion of a missed partner" begin
+        λ = 1.55e-6
+        fiber = StepIndex(lambda0=λ, core_radius=2.2e-6, NA=0.45)
+        _, state = PulsePropagation._vfd_solve(fiber, Silica(), λ; nmodes=6, grid_size=48,
+                                               half_width=6.6e-6)
+        keep = [1, 3, 4, 5, 6]                       # drop the second HE11 partner
+        added, eta, R = PulsePropagation._vfd_complete_partners(
+            state.eta[keep], state.R[:, keep], state.A, state.grid,
+            PulsePropagation._VFD_DEGENERACY_TOL)
+        @test added == 1
+        @test length(eta) == 6 && eta[1] == eta[2] == state.eta[1]
+        r = R[:, 2]
+        @test norm(state.A * r - eta[2] * r) / (eta[2] * norm(r)) < 1e-10
+        @test abs(dot(R[:, 1], r)) / (norm(R[:, 1]) * norm(r)) < 1e-8
     end
 
     @testset "implicit derivatives vs finite differences" begin

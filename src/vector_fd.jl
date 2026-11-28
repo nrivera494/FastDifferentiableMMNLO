@@ -195,14 +195,22 @@ end
 _vfd_disk_signed(x, y, R) = sign(x) * sign(y) * _vfd_disk_quadrant(abs(x), abs(y), R)
 
 """Exact area of the disk `x² + y² ≤ R²` inside the rectangle `[x0,x1]×[y0,y1]`."""
-function _vfd_disk_rect_area(x0, x1, y0, y1, R)
-    # Cells entirely inside or outside are classified exactly.
-    nearest = hypot(clamp(zero(x0), x0, x1), clamp(zero(y0), y0, y1))
+_vfd_disk_rect_area(x0, x1, y0, y1, R) =
+    _vfd_disk_signed(x1, y1, R) - _vfd_disk_signed(x0, y1, R) -
+    _vfd_disk_signed(x1, y0, R) + _vfd_disk_signed(x0, y0, R)
+
+"""
+Fraction of the cell centred at `(xc, yc)` with sides `hx`, `hy` that lies in
+the disk of radius `R`: exactly 0 or 1 for cells entirely outside or inside,
+otherwise the exact intersection area over the cell area (C¹ in R).
+"""
+function _vfd_disk_cell_fraction(xc, yc, hx, hy, R)
+    x0, x1, y0, y1 = xc - hx / 2, xc + hx / 2, yc - hy / 2, yc + hy / 2
+    nearest = hypot(clamp(zero(xc), x0, x1), clamp(zero(yc), y0, y1))
     nearest >= R && return zero(R)
     farthest = hypot(max(abs(x0), abs(x1)), max(abs(y0), abs(y1)))
-    farthest <= R && return (x1 - x0) * (y1 - y0)
-    return _vfd_disk_signed(x1, y1, R) - _vfd_disk_signed(x0, y1, R) -
-           _vfd_disk_signed(x1, y0, R) + _vfd_disk_signed(x0, y0, R)
+    farthest <= R && return one(R)
+    return clamp(_vfd_disk_rect_area(x0, x1, y0, y1, R) / (hx * hy), zero(R), one(R))
 end
 
 # Kottke-Farjadpour-Johnson anisotropic average of a two-material cell with
@@ -226,7 +234,6 @@ function _vfd_permittivity(fiber::StepIndex, material, wavelength, grid::VectorF
     eyy = fill(eps2, ny, nx)
     ezz = fill(eps2, ny, nx)
     hx, hy = grid.hx, grid.hy
-    area = hx * hy
     @inbounds for ix in 1:nx, iy in 1:ny
         xc, yc = grid.x[ix], grid.y[iy]
         if smoothing === :staircase
@@ -235,9 +242,12 @@ function _vfd_permittivity(fiber::StepIndex, material, wavelength, grid::VectorF
             end
             continue
         end
-        f = _vfd_disk_rect_area(xc - hx / 2, xc + hx / 2, yc - hy / 2, yc + hy / 2, R) / area
-        f = clamp(f, 0.0, 1.0)
+        f = _vfd_disk_cell_fraction(xc, yc, hx, hy, R)
         f == 0 && continue
+        if f == 1
+            exx[iy, ix] = eyy[iy, ix] = ezz[iy, ix] = eps1
+            continue
+        end
         if smoothing === :tensor
             r = hypot(xc, yc)
             nxn, nyn = r > 0 ? (xc / r, yc / r) : (1.0, 0.0)
@@ -573,6 +583,56 @@ function _vfd_complete_partners(eta, R, A, grid, tol)
     return 0, eta, R
 end
 
+# Mirror x -> -x of a node vector on a grid symmetric about x = 0. H is axial:
+# H'_x(x, y) = H_x(-x, y), H'_y(x, y) = -H_y(-x, y).
+function _vfd_mirror_x_nodes(r::AbstractVector, mx::Int, my::Int)
+    M = mx * my
+    out = similar(r)
+    @inbounds for i in 1:mx, j in 1:my
+        p = j + (i - 1) * my
+        src = j + (mx - i) * my
+        out[p] = r[src]
+        out[M + p] = -r[M + src]
+    end
+    return out
+end
+
+# Basis of an exactly degenerate group (columns of V mix the group members).
+# On mirror-symmetric grids the members are made x-mirror eigenvectors
+# (parity -1, the x-like HE11 partner, first); otherwise the basis
+# diagonalizes ∫(|e_x|² - |e_y|²). The result is power-orthonormal.
+function _vfd_group_gauge(Rg, Eg, Hg, grid, area, mirror_symmetric)
+    k = size(Rg, 2)
+    V = nothing
+    if mirror_symmetric
+        mx, my = length(grid.x) - 1, length(grid.y) - 1
+        PR = similar(Rg)
+        for c in 1:k
+            PR[:, c] = _vfd_mirror_x_nodes(@view(Rg[:, c]), mx, my)
+        end
+        S = transpose(Rg) * Rg
+        T = transpose(Rg) * PR
+        decomposition = eigen(Symmetric((T .+ T') ./ 2), Symmetric((S .+ S') ./ 2))
+        parities = decomposition.values
+        if maximum(abs.(abs.(parities) .- 1)) < 1e-6 && minimum(parities) < 0 < maximum(parities)
+            V = decomposition.vectors[:, sortperm(parities)]
+        end
+    end
+    if V === nothing
+        G = real.(_vfd_gram(Eg, Hg, area))
+        Ex = reshape(Eg[:, :, 1, :], :, k)
+        Ey = reshape(Eg[:, :, 2, :], :, k)
+        Q = real.(adjoint(Ex) * Ex .- adjoint(Ey) * Ey) .* area
+        decomposition = eigen(Symmetric((Q .+ Q') ./ 2), Symmetric((G .+ G') ./ 2))
+        V = decomposition.vectors[:, sortperm(decomposition.values; rev=true)]
+    end
+    # Power-orthonormalize within the (exact) eigenspace.
+    Emixed = reshape(reshape(Eg, :, k) * V, size(Eg))
+    Hmixed = reshape(reshape(Hg, :, k) * V, size(Hg))
+    G = real.(_vfd_gram(Emixed, Hmixed, area))
+    return V * inv(sqrt(Symmetric((G .+ G') ./ 2)))
+end
+
 # Left eigenvectors of the kept groups by inverse iteration with a shift next
 # to the group (used when the transposed Arpack run misses part of a group).
 function _vfd_left_inverse_iteration(A, eta_group, start)
@@ -851,14 +911,11 @@ function _vfd_solve(fiber, material, wavelength;
         Hall[:, :, :, k] .= Hk .* scale
         R[:, k] .*= scale
     end
+    mirror_symmetric = fiber isa Union{StepIndex,GRIN} && _vfd_is_symmetric_square(grid)
     for group in groups
         length(group) > 1 || continue
-        G = real.(_vfd_gram(Eall[:, :, :, group], Hall[:, :, :, group], area))
-        Ex = reshape(Eall[:, :, 1, group], :, length(group))
-        Ey = reshape(Eall[:, :, 2, group], :, length(group))
-        Q = real.(adjoint(Ex) * Ex .- adjoint(Ey) * Ey) .* area
-        decomposition = eigen(Symmetric((Q .+ Q') ./ 2), Symmetric((G .+ G') ./ 2))
-        V = decomposition.vectors[:, sortperm(decomposition.values; rev=true)]
+        V = _vfd_group_gauge(R[:, group], Eall[:, :, :, group], Hall[:, :, :, group],
+                             grid, area, mirror_symmetric)
         Eg = Eall[:, :, :, group]
         Hg = Hall[:, :, :, group]
         Rg = R[:, group]
@@ -950,8 +1007,9 @@ Fallahkhair, Li and Murphy (2008).
   eigenvalues (β > k0 n_clad) are found with Arpack shift-invert around
   `(k0 n_core)²` and sorted by β (descending). Exactly degenerate groups are
   completed (using the 90° grid symmetry for circular fibers if a Krylov run
-  missed a partner) and rotated to the basis that diagonalizes
-  `∫(|e_x|² - |e_y|²)` (x- then y-like polarization).
+  missed a partner) and made x-mirror eigenvectors (parity -1 first, i.e. the
+  x-polarized HE11 before the y-polarized one) on symmetric grids, otherwise
+  diagonalized by `∫(|e_x|² - |e_y|²)`, and power-orthonormalized.
 - Each mode is normalized to unit power, `(1/2) Re ∫ (E × H*)·ẑ dA = 1`.
   `Hz = (i/β)(∂x Hx + ∂y Hy)` is formed at the nodes (central differences,
   with the interface jump of `∂²Hx/∂x²` removed when `hz_correction=true`),
