@@ -19,4 +19,5 @@ using PulsePropagation
     include("overlap_auto.jl")
     include("dense_kernel.jl")
     include("sensitivity.jl")
+    include("vector_fd.jl")
 end
