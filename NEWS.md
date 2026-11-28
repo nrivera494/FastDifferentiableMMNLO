@@ -1,0 +1,68 @@
+# Release notes
+
+## v1.0.0 (in development, branch `v1`)
+
+v0 stays available unchanged, including its known bugs, as tag
+[`v0.1.0`](https://github.com/nrivera494/FastDifferentiableMMNLO/tree/v0.1.0).
+Every correction that changes numbers relative to v0 is listed under
+**Corrections**, with what it affected.
+
+### Corrections (results differ from v0)
+
+- **Raman noise normalization.**
+  - v0 built the Raman Langevin spectrum with the factor `2n_th + Θ(ω)`
+    (`raman_langevin_spectrum`, `RamanLangevin`).
+  - The noise is real, so only the symmetric part of its spectrum acts. That is
+    true both in the noise sampler and in the adjoint variance sum, so v0's
+    effective factor was `2n_th + 1/2` instead of `2n_th + 1`: **the
+    zero-point part of the Raman noise was halved**.
+  - The zero-frequency bin was also 0 instead of its finite thermal limit
+    `2kT|dIm h_R/dω|/ħ`.
+  - The default is now the symmetric (Wigner) spectrum
+    `|Im h_R(ω)| coth(ħ|ω|/2kT)`, with the thermal limit at ω = 0.
+    `ordering=:legacy` reproduces v0.
+  - Affected in v0: the example notebooks `squeezing_spectral_filter` and
+    `soliton_jitter` (and the Raman curve of Fig. 2 on the project page), and
+    any ensemble run with `RamanLangevin`. The legacy factor is 8 % low at
+    2 THz detuning and 39 % low at 13 THz. The thermally dominated jitter case
+    changes by about 1 % plus the DC bin. The exact changes to the published
+    numbers will be listed here once the examples are rerun.
+
+### Changed defaults
+
+- `solve_adjoint` now defaults to `adjoint_mode=:discrete_rk4ip`, the exact
+  adjoint of the fixed-step RK4IP forward map:
+  - its gradients match finite differences at any step;
+  - it costs about half as much as the continuous adjoint;
+  - it stays accurate at coarse steps. Step-index squeezing at 250 steps is
+    within 5e-5 dB of the 4,000-step result, while the continuous adjoint is
+    0.22 dB off.
+
+  It uses the forward step, so `dz_adj` must equal it. Pass
+  `adjoint_mode=:continuous` for the previous behaviour.
+
+### Fixed
+
+- `MMGNLSEParameters(...; S=x)` with an unsupported `x` raised a
+  `StackOverflowError`; it now raises an `ArgumentError` naming the type.
+- The legacy CP nonlinear term referred to an undefined variable in its
+  anisotropic-Raman branch. It now raises an `ArgumentError` pointing to
+  `solve_mmgnlse`.
+
+### Added (previously only on unpublished branches)
+
+- Macrobend coupling `Q(z, ω)` (`BendCoupling`, `Macrobend`, curvature
+  profiles), on CPU and CUDA.
+- Fast CPU kernels for scalar spatial CP overlaps, chosen automatically:
+  - `:symmetric` for tied real factors;
+  - `:separable` for the analytic GRIN Hermite–Gauss quadrature.
+- `compute_fiber_properties(...; overlap_representation=:analytic_quadrature_cp)`.
+- `MMGNLSEParameters(...; self_steepening=true|false)`.
+- Stochastic ensembles that store only the input and final planes
+  (`terminal_only=true`).
+
+### Dependencies
+
+- Removed PyPlot, LsqFit and NPZ, which no package code used. The examples will
+  get their own environment.
+- Every dependency now has a `[compat]` bound; Julia 1.12 is required.
