@@ -88,7 +88,12 @@ Every correction that changes numbers relative to v0 is listed under
 - **Streaming Hermite-Gauss quadrature.**
   `compute_fiber_properties(GRIN(...), ...; mode_basis=:HG, overlap_representation=:quadrature)`
   returns the exact Gauss-Hermite rule (order 2g+1) as a `NodalOverlap` with a
-  separable transform. For one polarization, a long enough window and a
+  separable transform. With `mode_basis=:LP`, the same rule is rotated into
+  the LP modes inside each mode group: an orthogonal, block-diagonal map from
+  the package's sampled LP and HG fields. A partial last group maps onto the
+  whole HG group, so the rule stays exact. The rotated rule matches dense LP
+  overlaps to 1e-8 (the grid's truncation error) and runs through the
+  streaming kernel. For one polarization, a long enough window and a
   silica-type Raman model, the solver then uses a streaming evaluator:
   - cache-sized time blocks;
   - an exact recursive Raman filter, equal to the FFT filter to rounding;

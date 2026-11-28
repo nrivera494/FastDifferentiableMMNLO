@@ -1427,9 +1427,13 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
     polarization_value = _normalize_polarization(polarization)
     basis = _normalize_mode_basis(fiber, mode_basis)
     analytic_overlap = overlap_representation in (:analytic_quadrature_cp, :quadrature)
-    analytic_overlap && !(fiber isa GRIN && basis == :HG) && throw(ArgumentError(
-        "overlap_representation=$(repr(overlap_representation)) requires a GRIN " *
-        "fiber with mode_basis=:HG."))
+    overlap_representation === :analytic_quadrature_cp &&
+        !(fiber isa GRIN && basis == :HG) && throw(ArgumentError(
+        "overlap_representation=:analytic_quadrature_cp requires a GRIN fiber " *
+        "with mode_basis=:HG."))
+    overlap_representation === :quadrature && !(fiber isa GRIN) && throw(ArgumentError(
+        "overlap_representation=:quadrature currently requires a GRIN fiber " *
+        "(mode_basis :HG or :LP)."))
     quadrature_order = if overlap_quadrature_order !== nothing
         Int(overlap_quadrature_order)
     elseif analytic_overlap
@@ -1490,9 +1494,8 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                          precision=overlap_precision,
                          max_tensor_bytes=overlap_max_tensor_bytes)
     elseif overlap_representation === :quadrature
-        NodalOverlap(_grin_hg_aligned_quadrature_cp(
-            fiber, labels, fields, x, y; quadrature_order);
-            description="GRIN Hermite-Gauss, order $quadrature_order")
+        _grin_quadrature_nodal_overlap(fiber, material, labels, fields, basis, x, y;
+                                       quadrature_order)
     elseif analytic_overlap
         _grin_hg_aligned_quadrature_cp(
             fiber, labels, fields, x, y; quadrature_order)
@@ -1521,4 +1524,23 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                                   polarization=:scalar, kwargs...)
     return compute_fiber_properties(
         fiber, material, num_modes, polarization; kwargs...)
+end
+
+# Exact Gauss-Hermite nodal overlap for GRIN modes. HG modes use it directly;
+# LP modes rotate it within each mode group (the HG side covers whole groups).
+function _grin_quadrature_nodal_overlap(fiber::GRIN, material, labels, fields, basis, x, y;
+                                        quadrature_order::Integer)
+    description = "GRIN Hermite-Gauss, order $quadrature_order"
+    if basis == :HG
+        return NodalOverlap(_grin_hg_aligned_quadrature_cp(
+            fiber, labels, fields, x, y; quadrature_order); description)
+    end
+    max_order = maximum(label.order for label in labels)
+    hg_labels = _grin_hg_labels(sum(g + 1 for g in 0:max_order))
+    hg_fields = _grin_fields(fiber, material, hg_labels, :HG, x, y)
+    hg = NodalOverlap(_grin_hg_aligned_quadrature_cp(
+        fiber, hg_labels, hg_fields, x, y; quadrature_order); description)
+    return _hg_rotate_nodal(hg, hg_fields, fields, [l.order for l in labels],
+                            [l.order for l in hg_labels], x, y;
+                            description=description * ", rotated to " * string(basis))
 end

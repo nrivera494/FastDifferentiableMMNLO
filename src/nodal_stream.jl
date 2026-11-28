@@ -9,35 +9,84 @@
 # One polarization. The VJP uses the full-array nodal evaluator.
 
 """
-Separable Hermite-Gauss transform: node `(iy, ix)` (iy fastest) has mode value
-`sign[m] * hermite[ny[m], iy] * hermite[nx[m], ix]`. The node weights are
-folded into `hermite` (each node weight is 1), which keeps the node values
+Separable Hermite-Gauss transform: node `(iy, ix)` (iy fastest) has HG-mode
+value `sign[h] * hermite[ny[h], iy] * hermite[nx[h], ix]`. The node weights
+are folded into `hermite` (each node weight is 1), which keeps the node values
 bounded in Float32.
+
+When the overlap's modes are another basis of the same GRIN mode groups (for
+example LP modes), `rotation` (`nmodes × nhg`) maps HG amplitudes to them:
+user mode `l` is `Σ_h rotation[l, h] HG_h`, so `A_hg = A_user * rotation`.
+It is block diagonal over the mode groups; `blocks` lists the
+`(user_range, hg_range)` pairs. An empty `rotation` means the modes are the
+HG modes themselves.
 """
 struct HGNodalTransform{T<:AbstractFloat} <: AbstractNodalTransform
     hermite::Matrix{T}
     nx::Vector{Int}
     ny::Vector{Int}
     sign::Vector{T}
+    rotation::Matrix{T}
+    blocks::Vector{Tuple{UnitRange{Int},UnitRange{Int}}}
 end
+
+HGNodalTransform(hermite, nx, ny, sign) =
+    HGNodalTransform(hermite, nx, ny, sign, zeros(eltype(hermite), 0, 0),
+                     Tuple{UnitRange{Int},UnitRange{Int}}[])
+
+_hg_rotated(X::HGNodalTransform) = !isempty(X.rotation)
 
 function nodal_values(overlap::NodalOverlap{T,<:HGNodalTransform}) where {T}
     X = overlap.transform
     q = size(X.hermite, 2)
-    V = zeros(T, overlap.nmodes, q * q)
-    @inbounds for ix in 1:q, iy in 1:q, m in 1:overlap.nmodes
+    nhg = length(X.nx)
+    V = zeros(T, nhg, q * q)
+    @inbounds for ix in 1:q, iy in 1:q, m in 1:nhg
         V[m, iy + (ix - 1) * q] = X.sign[m] * X.hermite[X.ny[m], iy] *
                                   X.hermite[X.nx[m], ix]
     end
-    return V
+    return _hg_rotated(X) ? X.rotation * V : V
 end
 
 _mmgnlse_converted_overlap(overlap::NodalOverlap{<:AbstractFloat,<:HGNodalTransform},
                            ::Type{T}) where {T} =
     NodalOverlap{T,HGNodalTransform{T}}(
         HGNodalTransform(T.(overlap.transform.hermite), copy(overlap.transform.nx),
-                         copy(overlap.transform.ny), T.(overlap.transform.sign)),
+                         copy(overlap.transform.ny), T.(overlap.transform.sign),
+                         T.(overlap.transform.rotation), copy(overlap.transform.blocks)),
         T.(overlap.weights), overlap.nmodes, overlap.exact, overlap.description)
+
+"""
+Rotate the analytic HG nodal overlap `hg` (complete mode groups) to the modes
+`fields` sampled on `x, y` (the same GRIN mode groups, `group[l]` the group
+order of mode `l`): inner products on the grid, restricted to same-group
+blocks and orthonormalized block by block.
+"""
+function _hg_rotate_nodal(hg::NodalOverlap{T,<:HGNodalTransform}, hg_fields, fields,
+                          groups_user, groups_hg, x, y; description) where {T}
+    dx, dy = x[2] - x[1], y[2] - y[1]
+    nm, nhg = size(fields, 3), size(hg_fields, 3)
+    rotation = zeros(Float64, nm, nhg)
+    blocks = Tuple{UnitRange{Int},UnitRange{Int}}[]
+    for order in unique(groups_user)
+        users = findall(==(order), groups_user)
+        hgs = findall(==(order), groups_hg)
+        users == first(users):last(users) && hgs == first(hgs):last(hgs) ||
+            throw(ArgumentError("Mode groups must be contiguous."))
+        length(users) <= length(hgs) || throw(ArgumentError(
+            "Mode group $order has more modes than its Hermite-Gauss group."))
+        block = [sum(view(fields, :, :, l) .* view(hg_fields, :, :, h)) * dx * dy
+                 for l in users, h in hgs]
+        # Orthonormal rows: the polar factor of the sampled overlaps.
+        F = svd(block)
+        rotation[users, hgs] .= F.U * F.Vt
+        push!(blocks, (first(users):last(users), first(hgs):last(hgs)))
+    end
+    X = hg.transform
+    return NodalOverlap{T,HGNodalTransform{T}}(
+        HGNodalTransform(X.hermite, X.nx, X.ny, X.sign, T.(rotation), blocks),
+        hg.weights, nm, hg.exact, description)
+end
 
 # The HG form of an analytic GRIN Hermite-Gauss quadrature CP: weights
 # w(ix, iy) = λ / n^4 factor as u_ix u_iy, and u^(1/4) is folded into the table.
@@ -119,8 +168,10 @@ mutable struct _StreamingNodalEvaluator{T,O,PF,PI} <: _AbstractNonlinearEvaluato
     sign::Vector{T}
     block::Int
     raman::_RamanRecursion{T}
-    field_t::Matrix{Complex{T}}    # nt × nm
+    field_t::Matrix{Complex{T}}    # nt × nm (user basis)
     out_t::Matrix{Complex{T}}
+    hg_field::Matrix{Complex{T}}   # nt × nhg (aliases field_t without a rotation)
+    hg_out::Matrix{Complex{T}}
     fft!::PF
     ifft!::PI
     chunks::Vector{_StreamChunk{T}}
@@ -137,10 +188,12 @@ function _StreamingNodalEvaluator(overlap::NodalOverlap{T,<:HGNodalTransform}, c
     nm = overlap.nmodes
     field_t = zeros(Complex{T}, nt, nm)
     out_t = similar(field_t)
+    hg_field = _hg_rotated(X) ? zeros(Complex{T}, nt, length(X.nx)) : field_t
+    hg_out = _hg_rotated(X) ? similar(hg_field) : out_t
     dt = parameters.domain.time_grid.dt
     return _StreamingNodalEvaluator(
         overlap, X.hermite, X.nx, X.ny, X.sign, block,
-        _RamanRecursion(T, parameters.raman, dt), field_t, out_t,
+        _RamanRecursion(T, parameters.raman, dt), field_t, out_t, hg_field, hg_out,
         plan_fft!(field_t, 1), plan_ifft!(out_t, 1),
         [_StreamChunk(T, g1, q, block) for _ in 1:nchunks], nothing)
 end
@@ -163,7 +216,7 @@ end
 # modes -> nodes for `len` samples starting at row `first` (rows wrap around Nt).
 function _stream_project!(evaluator::_StreamingNodalEvaluator{T}, chunk::_StreamChunk{T},
                           first::Int, len::Int) where {T}
-    at, modal, stage = evaluator.field_t, chunk.modal, chunk.stage
+    at, modal, stage = evaluator.hg_field, chunk.modal, chunk.stage
     nt = size(at, 1)
     rows = 2len
     @inbounds for mode in eachindex(evaluator.nx)
@@ -203,7 +256,7 @@ end
 
 function _stream_backproject!(evaluator::_StreamingNodalEvaluator{T},
                               chunk::_StreamChunk{T}, first::Int, len::Int) where {T}
-    stage, back, out = chunk.stage, chunk.back, evaluator.out_t
+    stage, back, out = chunk.stage, chunk.back, evaluator.hg_out
     hermite = evaluator.hermite
     g1, q = size(hermite)
     rows = 2len
@@ -305,8 +358,31 @@ function _stream_chunk!(evaluator::_StreamingNodalEvaluator, chunk::_StreamChunk
     return nothing
 end
 
+# A_hg = A_user * rotation and out_user = out_hg * rotationᵀ, block by block.
+function _hg_rotate_in!(evaluator::_StreamingNodalEvaluator{T}) where {T}
+    X = evaluator.overlap.transform
+    for (users, hgs) in X.blocks
+        mul!(reinterpret(T, view(evaluator.hg_field, :, hgs)),
+             reinterpret(T, view(evaluator.field_t, :, users)),
+             view(X.rotation, users, hgs))
+    end
+    return evaluator.hg_field
+end
+
+function _hg_rotate_out!(evaluator::_StreamingNodalEvaluator{T}) where {T}
+    X = evaluator.overlap.transform
+    for (users, hgs) in X.blocks
+        mul!(reinterpret(T, view(evaluator.out_t, :, users)),
+             reinterpret(T, view(evaluator.hg_out, :, hgs)),
+             transpose(view(X.rotation, users, hgs)))
+    end
+    return evaluator.out_t
+end
+
 # Time-domain cubic term of evaluator.field_t into evaluator.out_t.
 function _stream_cubic!(evaluator::_StreamingNodalEvaluator)
+    rotated = _hg_rotated(evaluator.overlap.transform)
+    rotated && _hg_rotate_in!(evaluator)
     nt = size(evaluator.field_t, 1)
     nchunks = length(evaluator.chunks)
     if nchunks == 1
@@ -324,6 +400,7 @@ function _stream_cubic!(evaluator::_StreamingNodalEvaluator)
             BLAS.set_num_threads(blas_threads)
         end
     end
+    rotated && _hg_rotate_out!(evaluator)
     return evaluator.out_t
 end
 

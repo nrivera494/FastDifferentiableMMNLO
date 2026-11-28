@@ -69,4 +69,30 @@ const _NS = PulsePropagation
         p_nd, field = setup(nodal, AnisotropicRaman(); nt=64, window=1.0)
         @test solve_mmgnlse(field, p_nd, 1e-4).cache.evaluator === :nodal
     end
+
+    @testset "LP modes through the rotated Hermite-Gauss rule" begin
+        for nlp in (15, 13)      # complete groups; a partial last group
+            lp_common = (mode_basis=:LP, beta_order=3, dispersion_span=8.0,
+                         grid_size=161, grid_half_width=1.8 * 26e-6)
+            dense_lp = compute_fiber_properties(fiber, Silica(), nlp;
+                overlap_representation=:dense, lp_common...)
+            nodal_lp = compute_fiber_properties(fiber, Silica(), nlp;
+                overlap_representation=:quadrature, lp_common...)
+            @test nodal_lp.S isa NodalOverlap
+            @test nodal_lp.S.nmodes == nlp
+            @test size(nodal_lp.S.transform.rotation) == (nlp, 15)
+            # The rotated exact rule agrees with the grid overlaps to the grid's
+            # own truncation error.
+            S_dense = spatial_overlap(dense_lp)
+            @test norm(nodal_overlap_tensor(nodal_lp.S) .- S_dense) / norm(S_dense) < 1e-8
+            for raman in (AgarwalRaman(), AnisotropicRaman())
+                p_dense, field = setup(dense_lp, raman)
+                p_nodal, _ = setup(nodal_lp, raman)
+                a = solve_mmgnlse(field[:, 1:nlp, :], p_nodal, 1e-4)
+                b = solve_mmgnlse(field[:, 1:nlp, :], p_dense, 1e-4)
+                @test a.cache.evaluator === :nodal_streaming
+                @test norm(a.fields .- b.fields) / norm(b.fields) < 1e-8
+            end
+        end
+    end
 end
