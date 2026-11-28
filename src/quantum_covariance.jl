@@ -47,8 +47,8 @@ function Base.show(io::IO, result::QuantumCovariance)
 end
 
 # Raman contraction workspace.
-mutable struct _QSARaman{T,PF,PR}
-    geometry::_RamanBathGeometry{T}
+mutable struct _QSARaman{T,G,PF,PR}
+    geometry::G
     weight::Matrix{Float64}            # (nt÷2+1) × channels: sqrt(mult df c)
     field_t::Array{Complex{T},3}       # nt × nm × np
     mean_nodes::Array{Complex{T},3}    # nt × K × np
@@ -63,7 +63,8 @@ end
 function _QSARaman(parameters, bath::RamanBath, ::Type{T}, nobs) where {T}
     nt, nm, np = _mmgnlse_public_shape(parameters)
     geometry = _raman_bath_geometry(parameters.S, T)
-    spectra = _raman_bath_spectra(parameters, bath, np)
+    lc = _bath_local_components(geometry, np)
+    spectra = _raman_bath_spectra(parameters, bath, lc)
     nh = nt ÷ 2 + 1
     df = 1 / (nt * parameters.domain.time_grid.dt * 1e-12)
     weight = zeros(nh, length(spectra))
@@ -74,8 +75,8 @@ function _QSARaman(parameters, bath::RamanBath, ::Type{T}, nobs) where {T}
     P, K, C = geometry.nprocesses, length(geometry.coefficient), length(spectra)
     field = zeros(Complex{T}, nt, nm, np)
     response = zeros(T, nt, P, C)
-    return _QSARaman(geometry, weight, field, zeros(Complex{T}, nt, K, np),
-                     zeros(Complex{T}, nt, K, np), response,
+    return _QSARaman(geometry, weight, field, zeros(Complex{T}, nt, K, lc),
+                     zeros(Complex{T}, nt, K, lc), response,
                      zeros(Complex{T}, nh, P, C), zeros(ComplexF64, nh * P * C, nobs),
                      plan_fft!(field, 1), plan_rfft(response, 1))
 end
@@ -84,14 +85,15 @@ end
 function _qsa_raman_response!(R, E, W, geometry, scale)
     fill!(R, 0)
     c, process = geometry.coefficient, geometry.process
-    if size(E, 3) == 1
+    lc = size(E, 3)
+    if lc == 1
         @inbounds for n in axes(E, 2)
             p, s = process[n], scale * c[n]
             @simd for t in axes(E, 1)
                 R[t, p, 1] += s * real(conj(W[t, n, 1]) * E[t, n, 1])
             end
         end
-    else
+    elseif lc == 2
         r = inv(sqrt(eltype(R)(2)))
         @inbounds for n in axes(E, 2)
             p, s = process[n], scale * c[n]
@@ -104,21 +106,41 @@ function _qsa_raman_response!(R, E, W, geometry, scale)
                 R[t, p, 4] += s * r * real(wx * ey + wy * ex)
             end
         end
+    else
+        r = inv(sqrt(eltype(R)(2)))
+        pairs = _bath_pairs(lc)
+        @inbounds for n in axes(E, 2), t in axes(E, 1)
+            p, s = process[n], scale * c[n]
+            total = zero(eltype(R))
+            for i in 1:lc
+                total += real(conj(W[t, n, i]) * E[t, n, i])
+            end
+            R[t, p, 1] += s * total
+            for (μ, (i, j)) in enumerate(pairs)
+                value = i == j ? real(conj(W[t, n, i]) * E[t, n, i]) :
+                        r * real(conj(W[t, n, i]) * E[t, n, j] + conj(W[t, n, j]) * E[t, n, i])
+                R[t, p, 1 + μ] += s * value
+            end
+        end
     end
     return R
 end
+
+_qsa_synthesize!(nodes, field, geometry) = geometry.components > 0 ?
+    _vector_synthesize!(nodes, field, geometry.values) :
+    _nodal_synthesize!(nodes, field, geometry.values)
 
 function _qsa_raman!(V, ws::_QSARaman, lambda, mean_w, prefactor, dz)
     nt = size(mean_w, 1)
     ws.field_t .= mean_w
     ws.fft! * ws.field_t
-    _nodal_synthesize!(ws.mean_nodes, ws.field_t, ws.geometry.values)
+    _qsa_synthesize!(ws.mean_nodes, ws.field_t, ws.geometry)
     nh, P, C = size(ws.response_w)
     root = sqrt(Float64(dz))
     for i in axes(lambda, 4)
         @views ws.field_t .= conj.(prefactor) .* lambda[:, :, :, i]
         ws.fft! * ws.field_t
-        _nodal_synthesize!(ws.adjoint_nodes, ws.field_t, ws.geometry.values)
+        _qsa_synthesize!(ws.adjoint_nodes, ws.field_t, ws.geometry)
         _qsa_raman_response!(ws.response, ws.mean_nodes, ws.adjoint_nodes, ws.geometry,
                              2 / nt)
         mul!(ws.response_w, ws.rfft, ws.response)

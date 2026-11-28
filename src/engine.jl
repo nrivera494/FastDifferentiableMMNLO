@@ -58,6 +58,7 @@ function _select_evaluator(parameters, cache, nt::Int, nm::Int, np::Int;
         end
         return _NodalEvaluator(overlap, cache, nt, np)
     end
+    overlap isa VectorNodalOverlap && return _VectorNodalEvaluator(overlap, cache, nt, np)
     S = parameters.S
     if T === Float64 && np == 1 && S isa MMGNLSECPDecomposition &&
        S.metadata.layout == :spatial
@@ -154,11 +155,18 @@ end
 """
 Pull `lambda_next` back through one RK4IP step from `field_w` at z0. Writes the
 cotangent at z0 into `out`, which may alias `lambda_next` but not `field_w`.
+
+With `operator_bar`, also accumulate the cotangent of the linear operator
+`D = beta_operator + (gain - alpha)/2` (each half-step propagator is
+`exp(D h/2)`); with `n2_bar` (a `Ref`), the cotangent of `n2`, which costs one
+extra nonlinear evaluation.
 """
 function _engine_step_vjp!(out, field_w, lambda_next, engine::_RK4IPEngine{T},
-                           z0, z1) where {T}
+                           z0, z1, operator_bar=nothing, n2_bar=nothing) where {T}
     to_midpoint, from_midpoint = _engine_propagators!(engine, z0, z1)
     if !engine.cache.nonlinear_active
+        operator_bar === nothing || (operator_bar .+= (z1 - z0) .*
+            conj.(from_midpoint .* to_midpoint .* field_w) .* lambda_next)
         out .= conj.(from_midpoint .* to_midpoint) .* lambda_next
         return out
     end
@@ -184,8 +192,19 @@ function _engine_step_vjp!(out, field_w, lambda_next, engine::_RK4IPEngine{T},
     bar_k2 .= (step / 3) .* bar_base
     bar_k3 .= (step / 3) .* bar_base
 
+    half = step / 2
+    if operator_bar !== nothing
+        # out = P2 ⊙ (base + h/6 (k1 + 2k2 + 2k3)) + ...
+        operator_bar .+= half .* conj.(from_midpoint .* (base .+ (step / 6) .*
+                                       (k1 .+ 2 .* k2 .+ 2 .* k3))) .* lambda_next
+    end
+    if n2_bar !== nothing
+        _engine_nonlinear!(scratch, stage4, engine)          # k4
+        n2_bar[] += 2 * (step / 6) * real(dot(lambda_next, scratch))
+    end
     scratch .= (step / 6) .* lambda_next
     _engine_nonlinear_vjp!(bar_stage, stage4, scratch, engine)
+    operator_bar === nothing || (operator_bar .+= half .* conj.(stage4) .* bar_stage)
     bar_base .+= conj.(from_midpoint) .* bar_stage
     bar_k3 .+= step .* conj.(from_midpoint) .* bar_stage
 
@@ -197,6 +216,13 @@ function _engine_step_vjp!(out, field_w, lambda_next, engine::_RK4IPEngine{T},
     bar_base .+= bar_stage
     bar_k1 .+= (step / 2) .* bar_stage
 
+    if operator_bar !== nothing
+        # base = P1 ⊙ u and k1 = P1 ⊙ N(u).
+        operator_bar .+= half .* (conj.(base) .* bar_base .+ conj.(k1) .* bar_k1)
+    end
+    if n2_bar !== nothing
+        n2_bar[] += 2 * real(dot(bar_k1, k1) + dot(bar_k2, k2) + dot(bar_k3, k3))
+    end
     scratch .= conj.(to_midpoint) .* bar_k1
     _engine_nonlinear_vjp!(out, field_w, scratch, engine)
     out .+= conj.(to_midpoint) .* bar_base

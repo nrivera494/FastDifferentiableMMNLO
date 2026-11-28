@@ -17,17 +17,37 @@
 # positive factorization of the pair matrix S_(mn),(pq) for a dense overlap.
 # One polarization uses a single channel with χ = f_R (H_a + H_b); x/y uses
 # h_a on I and h_b on diag(1,0), diag(0,1) and the symmetric x-y matrix / √2,
-# which reproduces the deterministic anisotropic Raman term.
+# which reproduces the deterministic anisotropic Raman term. Vector modes act
+# on the Cartesian components at the nodes in the same way (with the six
+# symmetric 3 × 3 matrices when a longitudinal component is present).
 #
 # The noise enters (Stratonovich) as du = p ⊙ ifft(dX fft(u)), applied once
 # per step by the Cayley update (I - M/2) u⁺ = (I + M/2) u⁻, which conserves
 # photon number for the self-steepened prefactor.
 
-struct _RamanBathGeometry{T}
-    values::Matrix{T}         # nm × K node values
+struct _RamanBathGeometry{T,V}
+    values::V                 # nm × K node values, or nm × K × nc for vector modes
     coefficient::Vector{T}    # K
     process::Vector{Int}      # K → 1:nprocesses
     nprocesses::Int
+    components::Int           # 0: modal amplitudes; 2 or 3: Cartesian components
+end
+_RamanBathGeometry{T}(values, coefficient, process, nprocesses) where {T} =
+    _RamanBathGeometry{T,typeof(values)}(values, coefficient, process, nprocesses, 0)
+
+# Local channels per node: 1 (scalar), 2 (x/y or vector x, y) or 3 (x, y, z).
+_bath_local_components(geometry, np) = geometry.components > 0 ? geometry.components : np
+# Symmetric-matrix channels after the isotropic one: diagonals, then pairs / √2.
+_bath_pairs(lc) = lc == 2 ? ((1, 1), (2, 2), (1, 2)) :
+                  ((1, 1), (2, 2), (3, 3), (1, 2), (1, 3), (2, 3))
+
+function _raman_bath_geometry(overlap::VectorNodalOverlap, ::Type{T}) where {T}
+    all(>=(0), overlap.weights) || throw(ArgumentError(
+        "A Raman bath needs nonnegative node weights."))
+    K = nodal_count(overlap)
+    values = _vector_layout(_mmgnlse_eltype_in(eltype(overlap.values), T).(overlap.values))
+    return _RamanBathGeometry{T,typeof(values)}(values, T.(sqrt.(overlap.weights)),
+                                               collect(1:K), K, vector_components(overlap))
 end
 
 function _raman_bath_geometry(overlap::NodalOverlap, ::Type{T}) where {T}
@@ -90,7 +110,7 @@ _raman_bath_geometry(overlap, ::Type) = throw(ArgumentError(
     "No Raman bath for overlap type $(typeof(overlap)); use a dense, nodal or tied CP overlap."))
 
 """Symmetrized bath spectra c_r(Ω) (unshifted order), one per channel."""
-function _raman_bath_spectra(parameters, bath::RamanBath, np::Int)
+function _raman_bath_spectra(parameters, bath::RamanBath, lc::Int)
     grid = parameters.domain.time_grid
     kernels = _mmgnlse_raman_kernels(parameters, Float64)
     c_si = 2.99792458e8
@@ -99,9 +119,9 @@ function _raman_bath_spectra(parameters, bath::RamanBath, np::Int)
     spectrum(h) = raman_langevin_spectrum(grid.nt, grid.dt, f0,
         ComplexF64.(kernels.fraction .* h), reference_gamma;
         temperature_K=Float64(bath.temperature_K))
-    np == 1 && return [spectrum(kernels.ha .+ kernels.hb)]
+    lc == 1 && return [spectrum(kernels.ha .+ kernels.hb)]
     cb = spectrum(kernels.hb)
-    return [spectrum(kernels.ha), cb, cb, cb]
+    return [spectrum(kernels.ha), ntuple(_ -> cb, length(_bath_pairs(lc)))...]
 end
 
 _raman_bath_active(::Nothing, parameters) = false
@@ -109,14 +129,14 @@ _raman_bath_active(::RamanBath, parameters) =
     !(parameters.raman isa NoRaman) && parameters.n2 > 0 &&
     raman_fraction(parameters.raman) > 0
 
-mutable struct _RamanBathWorkspace{T,PF,PI,PR}
-    geometry::_RamanBathGeometry{T}
+mutable struct _RamanBathWorkspace{T,G,PF,PI,PR}
+    geometry::G
     amplitude::Matrix{T}            # (nt÷2+1) × channels: N sqrt(dz df c_k)
-    np::Int
+    np::Int                         # local components per node
     step::Float64
     zeta::Array{T,3}                # nt × nprocesses × channels
     spectrum::Matrix{Complex{T}}    # (nt÷2+1) × nprocesses
-    node_field::Array{Complex{T},3} # nt × K × np
+    node_field::Array{Complex{T},3} # nt × K × local components
     node_out::Array{Complex{T},3}
     field_t::Array{Complex{T},3}    # nt × nm × np
     midpoint::Array{Complex{T},3}
@@ -131,14 +151,15 @@ end
 function _RamanBathWorkspace(parameters, bath::RamanBath, ::Type{T}) where {T}
     nt, nm, np = _mmgnlse_public_shape(parameters)
     geometry = _raman_bath_geometry(parameters.S, T)
-    spectra = _raman_bath_spectra(parameters, bath, np)
+    lc = _bath_local_components(geometry, np)
+    spectra = _raman_bath_spectra(parameters, bath, lc)
     nchannels = length(spectra)
     P, K = geometry.nprocesses, length(geometry.coefficient)
     field = zeros(Complex{T}, nt, nm, np)
     spectrum = zeros(Complex{T}, nt ÷ 2 + 1, P)
     zeta = zeros(T, nt, P, nchannels)
-    return _RamanBathWorkspace(geometry, zeros(T, nt ÷ 2 + 1, nchannels), np, NaN, zeta,
-        spectrum, zeros(Complex{T}, nt, K, np), zeros(Complex{T}, nt, K, np),
+    return _RamanBathWorkspace(geometry, zeros(T, nt ÷ 2 + 1, nchannels), lc, NaN, zeta,
+        spectrum, zeros(Complex{T}, nt, K, lc), zeros(Complex{T}, nt, K, lc),
         field, similar(field), similar(field), similar(field),
         plan_fft!(similar(field), 1), plan_ifft!(similar(field), 1),
         plan_irfft(spectrum, nt, 1), spectra)
@@ -174,15 +195,17 @@ function _apply_raman_bath!(out_t, A_t, workspace::_RamanBathWorkspace{T}) where
     V, c, process = g.values, g.coefficient, g.process
     E, P = workspace.node_field, workspace.node_out
     ζ = workspace.zeta
-    _nodal_synthesize!(E, A_t, V)
-    if workspace.np == 1
+    vector = g.components > 0
+    vector ? _vector_synthesize!(E, A_t, V) : _nodal_synthesize!(E, A_t, V)
+    lc = workspace.np
+    if lc == 1
         @inbounds for n in axes(E, 2)
             coefficient, column = c[n], process[n]
             @simd for t in axes(E, 1)
                 P[t, n, 1] = coefficient * ζ[t, column, 1] * E[t, n, 1]
             end
         end
-    else
+    elseif lc == 2
         s = inv(sqrt(T(2)))
         @inbounds for n in axes(E, 2)
             coefficient, column = c[n], process[n]
@@ -194,8 +217,31 @@ function _apply_raman_bath!(out_t, A_t, workspace::_RamanBathWorkspace{T}) where
                 P[t, n, 2] = coefficient * ((a + b2) * ey + b3 * ex)
             end
         end
+    else
+        s = inv(sqrt(T(2)))
+        pairs = _bath_pairs(lc)
+        @inbounds for n in axes(E, 2), t in axes(E, 1)
+            coefficient, column = c[n], process[n]
+            a = ζ[t, column, 1]
+            for i in 1:lc
+                P[t, n, i] = a * E[t, n, i]
+            end
+            for (μ, (i, j)) in enumerate(pairs)
+                z = ζ[t, column, 1 + μ]
+                if i == j
+                    P[t, n, i] += z * E[t, n, i]
+                else
+                    P[t, n, i] += s * z * E[t, n, j]
+                    P[t, n, j] += s * z * E[t, n, i]
+                end
+            end
+            for i in 1:lc
+                P[t, n, i] *= coefficient
+            end
+        end
     end
-    return _nodal_analyze!(out_t, P, V)
+    vector || return _nodal_analyze!(out_t, P, V)
+    return _vector_analyze!(out_t, P, eltype(V) <: Real ? V : conj.(V))
 end
 
 # M u = p ⊙ ifft(X fft(u)).

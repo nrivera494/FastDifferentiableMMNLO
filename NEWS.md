@@ -38,10 +38,23 @@ Every correction that changes numbers relative to v0 is listed under
     within 5e-5 dB of the 4,000-step result, while the continuous adjoint is
     0.22 dB off.
 
-  It uses the forward step, so `dz_adj` must equal it. Pass
-  `adjoint_mode=:continuous` for the previous behaviour.
+  It uses the forward step; a different `dz_adj` (as in the v0 notebooks) is
+  ignored with a warning. Pass `adjoint_mode=:continuous` for the previous
+  behaviour.
 
 ### Changed behaviour
+
+- **`compute_fiber_properties` chooses the overlap representation**
+  (`overlap_representation=:auto`, the new default; v0 always built dense
+  `S`). The choice is exact: dense `S` for up to 16 modes, otherwise a
+  `NodalOverlap` quadrature (Gauss–Hermite for GRIN, a new polar rule for
+  step-index LP modes, the sampling-grid rectangle rule for custom
+  profiles). Dense is also skipped when `M⁴` values exceed
+  `overlap_max_tensor_bytes` (default half the memory). The choice is
+  recorded in `config.overlap`; `:dense` restores the v0 behaviour. Above 16
+  GRIN or step-index modes the quadrature integrates the analytic modes
+  exactly, so `S` differs from the sampled dense tensor by its grid error
+  (1e-6 for GRIN at the default grid).
 
 - **Ensembles include distributed quantum noise by default.** v0 ensembles
   added initial noise only, so loss gave false squeezing and multimode Raman
@@ -65,6 +78,18 @@ Every correction that changes numbers relative to v0 is listed under
 
 ### Fixed
 
+- **Custom-profile (finite-difference) modes were not reproducible inside
+  degenerate groups.** Arpack started from a random vector, so repeated
+  builds rotated degenerate pairs (LP₁₁ and so on) differently and their
+  overlaps and β fits changed between runs. The solve now starts from a fixed
+  vector.
+- **Step-index fibers with large V returned spurious LP modes.** For high
+  azimuthal orders both terms of the LP characteristic function underflow to
+  exactly zero near `u = 0`, and the root scan accepted those zeros as roots
+  (`u ≈ 1e-10 V`), which sorted first. `compute_fiber_properties` then built
+  wrong modes, for example LP₃₄,₁… instead of LP₀₁… for a 105 μm, NA 0.22
+  fiber at 1550 nm (V ≈ 47). Only genuine sign changes are now accepted. This
+  affected v0.
 - `MMGNLSEParameters(...; S=x)` with an unsupported `x` raised a
   `StackOverflowError`; it now raises an `ArgumentError` naming the type.
 - The legacy CP nonlinear term referred to an undefined variable in its
@@ -179,6 +204,35 @@ Every correction that changes numbers relative to v0 is listed under
   - dense and nodal overlaps agree (1e-8); Float32 agrees to 2e-3;
   - 6,000–12,000-trajectory ensembles (Kerr with loss; Kerr, Raman and loss in
     two modes) agree within five standard errors.
+- **Weak-guidance vector modes**, `compute_fiber_properties(fiber, material,
+  num_modes; polarization=:vector)` for `StepIndex` and `GRIN` (LP basis).
+  Complete LP groups map onto HE, EH, TE and TM modes (Snyder–Young
+  convention, stored LP signs recovered by overlap) with first-order
+  polarization corrections to β at every dispersion sample: closed forms for
+  step-index and parabolic GRIN, reproducing independent values for the
+  105 μm, NA 0.22 fiber to 3e-6 (TE₀₁ 0, HE₂₁ −0.2178, TM₀₁ −0.4176 m⁻¹). One
+  amplitude per vector mode (no `:polarization` axis); `VectorModeData` holds
+  the Cartesian fields and the orthogonal LP×x/y map.
+- **`VectorNodalOverlap`**: vector modes on quadrature nodes (two or three
+  Cartesian components, real or complex), with the isotropic Kerr tensor and
+  both Raman channels (`h_a`, `h_b`) evaluated locally and their analytic
+  VJP. It equals the dense Kerr and Raman tensors of the design notes
+  (`vector_overlap_tensors`, 1e-11), gives the 2/3 (Kerr) and 7/8 (Raman)
+  circular-polarization coefficients, reproduces LP×x/y propagation when the
+  splitting is zero (1e-11), HE–EH beating and nonlinear polarization
+  rotation. The Raman bath, ensembles and `quantum_covariance` support it.
+  GRIN uses the exact Gauss–Hermite nodes; step-index a polar product rule.
+- **Parameter gradients from the discrete adjoint.**
+  `solve_adjoint(...; parameter_gradients=true)` accumulates dJ/dβ (Taylor
+  coefficients, including the frame of mode 1, and per frequency bin),
+  dJ/dα, dJ/dgain (z-constant profiles) and dJ/dn2 in the same reverse sweep
+  (`get_parameter_gradients`). They agree with finite differences to 2e-4
+  (β) and 1e-6 (α, gain, n2), and chain with mode-solver derivatives so an
+  observable can be differentiated with respect to fiber geometry and
+  wavelength.
+- **`cp_compress_tied(S, rank; schedule, target_error)`**: supported staged
+  tied-CP fit (learning-rate restarts warm-started from the previous stage),
+  which passes the single-rate plateau; reports the achieved error.
 - **`HomodyneQuadrature(local_oscillator; phase)`** observable,
   `Re(exp(−iφ) Σ conj(L) B)` in photon units (vacuum variance 1/4).
 - **Detection.** `photon_statistics(ensemble, filters...; efficiency)` gives
@@ -198,6 +252,18 @@ Every correction that changes numbers relative to v0 is listed under
 - `MMGNLSEParameters(...; self_steepening=true|false)`.
 - Stochastic ensembles that store only the input and final planes
   (`terminal_only=true`).
+
+### Known issues
+
+- **Raman kernels are not renormalized on coarse time grids.** The response
+  is sampled in time, so its discrete spectrum at zero frequency departs from
+  ∫h when the oscillation (period 2πτ₁ ≈ 77 fs) is under-resolved. For
+  `AnisotropicRaman` the discrete `H_a(0)` is 0.256 at dt ≈ 31 fs (instead of
+  0.75), 0.748 at 2 fs and 0.7499 at 0.5 fs; the total Raman DC response, and
+  hence the effective nonlinearity, is biased on coarse grids. Results at
+  dt ≲ 3 fs are unaffected at the percent level. A band-limited (analytic
+  spectrum) discretization is a candidate change; it would alter coarse-grid
+  results, so it is not applied silently.
 
 ### Removed
 

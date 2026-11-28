@@ -432,11 +432,11 @@ function _mmgnlse_discrete_forward_spec(
     end
 
     tolerance = 128eps(Float64) * max(1.0, abs(step), abs(float(dz_adj)))
-    abs(Float64(dz_adj) - step) <= tolerance || throw(ArgumentError(
-        "The discrete adjoint (adjoint_mode=:discrete_rk4ip, the default) " *
-        "uses the forward step, so dz_adj must equal it ($step); got " *
-        "$(Float64(dz_adj)). Pass adjoint_mode=:continuous to integrate " *
-        "the adjoint on a different grid."))
+    abs(Float64(dz_adj) - step) <= tolerance || @warn(
+        "The discrete adjoint (adjoint_mode=:discrete_rk4ip, the default) is the " *
+        "exact adjoint of the forward steps, so it uses the forward step $step " *
+        "and ignores dz_adj = $(Float64(dz_adj)). Pass adjoint_mode=:continuous " *
+        "to integrate the adjoint on its own grid.")
     first(integration_z) == 0 || throw(ArgumentError(
         "The forward integration grid must begin at z=0."))
     last(integration_z) == parameters.length || throw(ArgumentError(
@@ -548,6 +548,7 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
     saveat,
     checkpoint_stride,
     precision::Symbol=:float64,
+    parameter_gradients::Bool=false,
 )
     initial, integration_z, forward_step, source, T =
         _mmgnlse_discrete_forward_spec(
@@ -593,6 +594,8 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
             fields, save_lookup[length(integration_z)], lambda_w,
             parameters, units)
     end
+    operator_bar = parameter_gradients ? zeros(ComplexF64, nt, nm, np) : nothing
+    n2_bar = parameter_gradients && engine.cache.nonlinear_active ? Ref(0.0) : nothing
 
     for segment_index in length(checkpoint_indices)-1:-1:1
         first_state = checkpoint_indices[segment_index]
@@ -613,7 +616,7 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
             field_w .= @view segment_states[:, :, :, local_step]
             _engine_step_vjp!(lambda_w, field_w, lambda_w, engine,
                               integration_z[global_step],
-                              integration_z[global_step + 1])
+                              integration_z[global_step + 1], operator_bar, n2_bar)
             if haskey(save_lookup, global_step)
                 _mmgnlse_store_discrete_adjoint!(
                     fields, save_lookup[global_step], lambda_w,
@@ -640,8 +643,66 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
             replay_peak_planes=maximum_segment_steps + 1,
             frame=:spectral,
             core=engine.cache,
+            parameter_gradients=parameter_gradients ?
+                _mmgnlse_parameter_gradients(parameters, operator_bar, n2_bar) : nothing,
         ),
     )
+end
+
+# dJ/d(parameters) from the accumulated cotangent of the linear operator
+# D = beta_operator + (gain - alpha)/2 (unshifted frequency order) and of n2.
+function _mmgnlse_parameter_gradients(parameters, operator_bar, n2_bar)
+    nt, nm, np = size(operator_bar)
+    G = 2 .* imag.(operator_bar)                     # dJ/dβ(ω), D = i β(ω) + ...
+    beta = nothing
+    if parameters.beta isa TaylorBeta
+        original = Array(parameters.beta.coefficients)
+        orders = size(original, 1)
+        omega = _mmgnlse_raw_omega(parameters)
+        expanded = zeros(orders, nm, np)
+        for k in 0:orders-1
+            weight = omega .^ k ./ factorial(k)
+            for p in 1:np, m in 1:nm
+                expanded[k+1, m, p] = sum(weight .* @view(G[:, m, p]))
+            end
+            # Orders 0 and 1 are measured from mode 1, polarization 1 (the frame).
+            k <= 1 && (expanded[k+1, 1, 1] -= sum(weight .* sum(G; dims=(2, 3))[:, 1, 1]))
+        end
+        shaped = reshape(original, size(original)..., ntuple(_ -> 1, 3 - ndims(original))...)
+        reduce_dims = Tuple(d for d in 2:3 if size(shaped, d) == 1 && size(expanded, d) > 1)
+        beta = reshape(isempty(reduce_dims) ? expanded : sum(expanded; dims=reduce_dims),
+                       size(original))
+    end
+    # D contains (gain - alpha)/2: dJ/dalpha = -Re(D̄), dJ/dgain = Re(D̄).
+    profile_gradient(profile, sign) = begin
+        size(profile, 4) == 1 || return nothing      # z-dependent profiles: not provided
+        g = (2sign) .* real.(operator_bar)
+        nf, nmp, npp = size(profile, 1), size(profile, 2), size(profile, 3)
+        nf == nt && (g = fftshift(g, 1))
+        dims = Tuple(d for (d, n) in enumerate((nf, nmp, npp)) if n == 1 && size(g, d) > 1)
+        reshape(isempty(dims) ? g : sum(g; dims), size(profile))
+    end
+    n2 = n2_bar === nothing || iszero(parameters.n2) ? nothing : n2_bar[] / parameters.n2
+    return (; beta, beta_operator=fftshift(G, 1),
+            alpha=profile_gradient(parameters.alpha, -0.5),
+            gain=profile_gradient(parameters.gain, 0.5), n2)
+end
+
+"""
+    get_parameter_gradients(adjoint)
+
+Parameter gradients of the objective recorded by `solve_adjoint(...;
+parameter_gradients=true)`: `beta` (same shape as the `TaylorBeta`
+coefficients, ps^k/m), `beta_operator` (dJ/dβ(ω) per frequency bin, mode and
+polarization, centered order), `alpha` and `gain` (shape of the profiles;
+`nothing` for z-dependent ones) and `n2`.
+"""
+function get_parameter_gradients(adjoint::MMGNLSEAdjointSolution)
+    gradients = adjoint.cache === nothing ? nothing :
+                get(adjoint.cache, :parameter_gradients, nothing)
+    gradients === nothing && throw(ArgumentError(
+        "No parameter gradients: call solve_adjoint(...; parameter_gradients=true)."))
+    return gradients
 end
 
 """
@@ -688,6 +749,12 @@ The discrete adjoint replays the forward map in the forward solution's
 precision (`:float64` or `:float32`, recorded by `solve_mmgnlse`). With
 `initial_field`, `precision` selects it. Mixed-precision forward solutions are
 rejected because their replay would use a different numerical map.
+
+With `parameter_gradients=true` (discrete adjoint) the same sweep also
+accumulates dJ/dβ (Taylor coefficients and per frequency), dJ/dα, dJ/dgain
+and dJ/dn2; read them with `get_parameter_gradients`. They chain with
+mode-solver derivatives (dβ/d geometry, wavelength) to make an observable
+differentiable in the fiber design.
 """
 function solve_adjoint(lambda_terminal::AbstractArray{<:Number,3},
                        parameters::MMGNLSEParameters,
@@ -703,7 +770,10 @@ function solve_adjoint(lambda_terminal::AbstractArray{<:Number,3},
                        synchronize::Bool=true,
                        adjoint_mode::Symbol=:discrete_rk4ip,
                        checkpoint_stride=:auto,
-                       precision::Symbol=:float64)
+                       precision::Symbol=:float64,
+                       parameter_gradients::Bool=false)
+    parameter_gradients && (adjoint_mode !== :discrete_rk4ip || backend !== :cpu) &&
+        throw(ArgumentError("parameter_gradients needs the discrete adjoint on the CPU."))
     if forward_solution isa MMGNLSESolution &&
        forward_solution.cache isa NamedTuple &&
        hasproperty(forward_solution.cache, :bend)
@@ -735,7 +805,7 @@ function solve_adjoint(lambda_terminal::AbstractArray{<:Number,3},
         return _mmgnlse_solve_adjoint_discrete_cpu(
             lambda_terminal, parameters, dz_adj;
             forward_solution, initial_field, dz_forward, units, saveat,
-            checkpoint_stride, precision)
+            checkpoint_stride, precision, parameter_gradients)
     end
     _mmgnlse_validate_adjoint_method(method)
     precision === :float64 || throw(ArgumentError(

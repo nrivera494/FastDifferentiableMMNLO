@@ -162,10 +162,15 @@ end
         @test errors[2] < errors[1]
         @test errors[2] < 2e-4
 
-        @test_throws ArgumentError solve_adjoint(
+        # A different dz_adj is ignored (with a warning): the forward step is used.
+        mismatched = @test_logs (:warn, r"ignores dz_adj") solve_adjoint(
             terminal, nonlinear_parameters, 2.0e-4;
             initial_field=nonlinear_initial, dz_forward=1.0e-4,
             adjoint_mode=:discrete_rk4ip)
+        matched = solve_adjoint(terminal, nonlinear_parameters, 1.0e-4;
+            initial_field=nonlinear_initial, dz_forward=1.0e-4,
+            adjoint_mode=:discrete_rk4ip)
+        @test mismatched.fields == matched.fields
         @test_throws ArgumentError solve_adjoint(
             terminal, nonlinear_parameters, 1.0e-4;
             initial_field=nonlinear_initial, dz_forward=1.0e-4,

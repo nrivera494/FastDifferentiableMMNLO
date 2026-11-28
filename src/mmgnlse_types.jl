@@ -560,6 +560,9 @@ function MMGNLSEParameters(domain::MMGNLSEDomain;
         "A domain without :space cannot use an overlap with $nmodes spatial modes."))
     has_component_overlap(overlap) && !has_dof(domain.dofs, :polarization) &&
         throw(ArgumentError("ComponentOverlap requires the :polarization degree of freedom."))
+    overlap isa VectorNodalOverlap && has_dof(domain.dofs, :polarization) &&
+        throw(ArgumentError("Vector modes carry their own polarization: use a domain " *
+                            "without the :polarization degree of freedom."))
 
     _validate_beta(beta_value, domain, nmodes)
     target = (frequency_count(domain), nmodes, polarization_count(domain), 1)

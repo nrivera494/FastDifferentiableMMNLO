@@ -1723,6 +1723,35 @@ function cp_compress_symmetric_experimental(
 end
 
 """
+    cp_compress_tied(S, rank; schedule=(0.02, 0.005, 0.002, 5e-4, 2e-4),
+                     maxiter=3000, target_error=nothing, kwargs...)
+
+Supported tied (symmetric) CP fit of a real, permutation-symmetric overlap,
+`S ≈ Σ_r λ_r u_r ⊗ u_r ⊗ u_r ⊗ u_r`. Runs `cp_compress_symmetric_experimental`
+in stages with decreasing learning rates, each restarted from the previous
+stage, which avoids the plateau of a single learning rate (about 8e-4 at the
+default 0.02 for 30 step-index modes; staged: 1.5e-4 at rank 202 in 111 s).
+Stops early once `target_error` is reached; the result's `relative_error` is
+the achieved error. Other keywords pass through to each stage.
+"""
+function cp_compress_tied(S, rank::Integer;
+                          schedule=(0.02, 0.005, 0.002, 5e-4, 2e-4),
+                          maxiter::Integer=3000,
+                          target_error::Union{Nothing,Real}=nothing,
+                          verbose::Bool=false, kwargs...)
+    isempty(schedule) && throw(ArgumentError("schedule needs at least one learning rate."))
+    cp = nothing
+    for (stage, rate) in enumerate(schedule)
+        cp = cp_compress_symmetric_experimental(S, rank; initial=cp, learning_rate=rate,
+            maxiter, target_error=something(target_error, 0.0),
+            check_symmetry=stage == 1, kwargs...)
+        verbose && @info "tied CP stage $stage" learning_rate=rate error=cp.relative_error
+        target_error !== nothing && cp.relative_error <= target_error && break
+    end
+    return cp
+end
+
+"""
     cp_source_matches(cp, S; source_checksum=nothing, checksum_fn=nothing)
 
 Check tensor dimensions and, when the decomposition stores a checksum, source

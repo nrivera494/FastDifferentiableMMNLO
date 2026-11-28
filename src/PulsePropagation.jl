@@ -22,6 +22,7 @@ include("mmgnlse_solver.jl")
 include("engine.jl")
 include("nodal.jl")
 include("nodal_stream.jl")
+include("vector_modes.jl")
 include("noise_raman.jl")
 include("ensembles.jl")
 include("quantum_covariance.jl")
@@ -47,6 +48,9 @@ export TimeGrid,
        SpatialOverlap,
        NodalOverlap,
        nodal_overlap_tensor,
+       VectorNodalOverlap,
+       VectorModeData,
+       vector_overlap_tensors,
        ComponentOverlap,
        NoRaman,
        AgarwalRaman,
@@ -60,6 +64,7 @@ export TimeGrid,
        cp_compress_bounded,
        cp_compression_plan,
        cp_compress_symmetric_experimental,
+       cp_compress_tied,
        cp_compression_memory_estimate,
        cp_inner_product,
        cp_norm,
@@ -137,6 +142,7 @@ export TimeGrid,
        phase_invariant_relative_error,
        solve_full_field_3d,
        solve_adjoint,
+       get_parameter_gradients,
        get_autodiff_adjoint,
        solve_mmgnlse_stochastic,
        QuantumNoiseModel,

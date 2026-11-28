@@ -1,0 +1,54 @@
+using LinearAlgebra
+
+@testset "Automatic overlap representation" begin
+    grin = GRIN(; lambda0=1030e-9, core_radius=25e-6, NA=0.2)
+    small = compute_fiber_properties(grin, Silica(), 10)
+    @test small.S isa SpatialOverlap
+    @test small.config.overlap.requested === :auto
+    @test small.config.overlap.representation === :dense
+    large = compute_fiber_properties(grin, Silica(), 21)
+    @test large.S isa NodalOverlap
+    @test large.config.overlap.representation === :quadrature
+    # A memory cap below M⁴ values also selects the quadrature.
+    capped = compute_fiber_properties(grin, Silica(), 10; overlap_max_tensor_bytes=1000)
+    @test capped.S isa NodalOverlap
+    forced = compute_fiber_properties(grin, Silica(), 21; overlap_representation=:dense)
+    @test forced.S isa SpatialOverlap
+    # Exact GH quadrature vs dense sampled modes: equal to the grid sampling error.
+    @test nodal_overlap_tensor(large.S) ≈ forced.S.values rtol=1e-6
+
+    @testset "step-index polar rule" begin
+        fiber = StepIndex(; lambda0=1550e-9, core_radius=10e-6, NA=0.14)
+        polar = compute_fiber_properties(fiber, Silica(), 6; overlap_representation=:quadrature)
+        @test polar.S isa NodalOverlap
+        errors = map((129, 257)) do n
+            dense = compute_fiber_properties(fiber, Silica(), 6; grid_size=n,
+                                             overlap_representation=:dense)
+            norm(nodal_overlap_tensor(polar.S) .- dense.S.values) / norm(dense.S.values)
+        end
+        @test errors[2] < errors[1] / 2            # the dense grid converges to it
+        @test errors[2] < 1e-3
+    end
+
+    @testset "sampled-grid rule for custom profiles" begin
+        x = collect(range(-30e-6, 30e-6; length=61))
+        profile = IndexProfile((xx, yy, λ) -> silica_refractive_index(λ) +
+                               0.01exp(-(xx^2 + yy^2) / (8e-6)^2); lambda0=1550e-9, x, y=x)
+        dense = compute_fiber_properties(profile, Silica(), 4; overlap_representation=:dense)
+        grid = compute_fiber_properties(profile, Silica(), 4; overlap_representation=:quadrature)
+        @test grid.S isa NodalOverlap
+        # Repeated solves return the same modes, also inside the degenerate LP11 pair.
+        @test mode_fields(grid) == mode_fields(dense)
+        @test nodal_overlap_tensor(grid.S) ≈ dense.S.values rtol=1e-12
+    end
+
+    @testset "staged tied CP" begin
+        S = small.S.values
+        first = cp_compress_tied(S, 30; maxiter=300, schedule=(0.02,))
+        staged = cp_compress_tied(S, 30; maxiter=300, schedule=(0.02, 0.005))
+        @test staged.relative_error <= first.relative_error * (1 + 1e-12)
+        @test norm(cp_reconstruct_mmgnlse(staged) .- S) / norm(S) ≈ staged.relative_error rtol=1e-6
+        early = cp_compress_tied(S, 30; maxiter=300, target_error=0.5)
+        @test early.relative_error <= 0.5
+    end
+end

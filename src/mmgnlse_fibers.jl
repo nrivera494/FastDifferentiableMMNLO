@@ -349,8 +349,9 @@ function _normalize_polarization(value)
     symbol = value isa Symbol ? value : Symbol(lowercase(String(value)))
     symbol == :polarized && (symbol = :linear)
     symbol == :xy && (symbol = :linear)
-    symbol in (:scalar, :linear) || throw(ArgumentError(
-        "polarization must be :scalar or :linear (x/y)."))
+    symbol in (:scalar, :linear, :vector) || throw(ArgumentError(
+        "polarization must be :scalar, :linear (x/y) or :vector (weak-guidance " *
+        "vector modes)."))
     return symbol
 end
 
@@ -1007,11 +1008,13 @@ function _step_lp_roots(l::Integer, V)
     for index in 1:length(axis)-1
         fleft, fright = values[index], values[index + 1]
         isfinite(fleft) && isfinite(fright) || continue
-        if fleft == 0
-            candidate = axis[index]
-        elseif fleft * fright < 0
+        # Accept only genuine sign changes: for large l both terms of the
+        # characteristic underflow to exactly zero near u = 0.
+        if fleft * fright < 0
             candidate = _bisect_root(
                 u -> _step_characteristic(l, u, V), axis[index], axis[index + 1])
+        elseif fleft == 0 && index > 1 && values[index - 1] * fright < 0
+            candidate = axis[index]
         else
             continue
         end
@@ -1222,9 +1225,12 @@ function _solve_fd_modes(profile::IndexProfile, material, wavelength, num_modes;
     ncv = min(dimension, ncv)
     ncv > requested || throw(ArgumentError("Arpack ncv must exceed the requested mode count."))
     operator = _fd_operator(profile, material, wavelength)
+    # A fixed start vector makes repeated solves return the same basis inside
+    # degenerate mode groups (Arpack otherwise starts from a random vector).
+    start = collect(range(1.0, 2.0; length=dimension))
     values, vectors, nconv, _, _, _ = Arpack.eigs(
         Symmetric(operator); nev=requested, ncv=ncv, which=:LR,
-        tol=arpack_tol, maxiter=arpack_maxiter)
+        tol=arpack_tol, maxiter=arpack_maxiter, v0=start)
     nconv >= requested || throw(ErrorException(
         "Arpack converged $nconv of $requested requested modes."))
     order = sortperm(real.(values); rev=true)
@@ -1351,7 +1357,7 @@ function _fiber_config(fiber, material, modes, polarization, basis, beta_order,
         lambda0=fiber.lambda0,
         core_radius=core_radius,
         NA=numerical_aperture,
-        num_modes=size(modes.fields, 3),
+        num_modes=length(modes.beta0),
         polarization=polarization,
         mode_basis=basis,
         beta_order=beta_order,
@@ -1378,6 +1384,19 @@ Modes obey `sum(abs2, mode) * dx * dy == 1`, so `S` has units `m^-2`.
 For GRIN, `mode_basis` must be `:HG` or `:LP`; for StepIndex it is `:LP`;
 custom profiles use `:FD`. `polarization=:linear` records two independent
 linear x/y components while retaining the same scalar spatial modes and `S`.
+`polarization=:vector` (GRIN with `:LP`, StepIndex) builds weak-guidance
+vector modes: `num_modes` then counts vector modes, two per scalar LP mode,
+and must end on a complete LP group; `S` is a `VectorNodalOverlap`.
+
+`overlap_representation=:auto` (the default) evaluates the overlap exactly
+and picks the representation: dense `S` for up to 16 modes (or while `M³`
+stays below four times the node count of a sampled grid), and otherwise an
+exact `NodalOverlap` quadrature: Gauss-Hermite nodes for GRIN, a polar
+Gauss-Legendre rule for step-index LP modes, and the rectangle rule of the
+sampling grid for custom profiles (the same discrete integral as dense `S`).
+Dense is also avoided when `M⁴` values would exceed
+`overlap_max_tensor_bytes` (default half the memory). The choice is recorded
+in `config.overlap`. `:dense` and `:quadrature` force a representation.
 Set `overlap_representation=:quadrature_cp` to return an exact factorized
 Gauss--Legendre source on the sampled modes instead of allocating dense `S`;
 `overlap_quadrature_order` controls its one-dimensional order (default 48).
@@ -1408,7 +1427,7 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                                   dispersion_fit_order::Integer=min(12, dispersion_samples - 1),
                                   grid_size::Integer=129,
                                   grid_half_width=nothing,
-                                  overlap_representation::Symbol=:dense,
+                                  overlap_representation::Union{Nothing,Symbol}=nothing,
                                   overlap_quadrature_order::Union{Nothing,Integer}=nothing,
                                   overlap_chunk_points::Integer=4096,
                                   overlap_max_workspace_bytes::Union{Nothing,Integer}=512 * 1024^2,
@@ -1419,25 +1438,47 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                                   arpack_ncv=nothing,
                                   tracking_padding::Integer=2)
     num_modes > 0 || throw(ArgumentError("num_modes must be positive."))
-    overlap_representation in (:dense, :quadrature_cp, :analytic_quadrature_cp,
+    polarization_value = _normalize_polarization(polarization)
+    vector = polarization_value === :vector
+    overlap_representation === nothing && (overlap_representation = :auto)
+    vector && overlap_representation === :auto && (overlap_representation = :quadrature)
+    if vector
+        fiber isa Union{GRIN,StepIndex} || throw(ArgumentError(
+            "polarization=:vector builds weak-guidance vector modes of GRIN and " *
+            "StepIndex fibers; custom profiles need the full-vector solver."))
+        fiber isa GRIN && mode_basis === nothing && (mode_basis = :LP)
+        fiber isa GRIN && mode_basis != :LP && throw(ArgumentError(
+            "polarization=:vector for a GRIN fiber needs mode_basis=:LP."))
+        overlap_representation === :quadrature || throw(ArgumentError(
+            "polarization=:vector uses overlap_representation=:quadrature (vector nodes)."))
+        iseven(num_modes) || throw(ArgumentError(
+            "polarization=:vector counts vector modes, two per scalar LP mode; " *
+            "num_modes must be even."))
+    end
+    scalar_modes = vector ? num_modes ÷ 2 : num_modes
+    overlap_representation in (:auto, :dense, :quadrature_cp, :analytic_quadrature_cp,
                                :quadrature) ||
         throw(ArgumentError(
-            "overlap_representation must be :dense, :quadrature, :quadrature_cp, " *
+            "overlap_representation must be :auto, :dense, :quadrature, :quadrature_cp, " *
             "or :analytic_quadrature_cp."))
-    polarization_value = _normalize_polarization(polarization)
+    requested_representation = overlap_representation
+    if overlap_representation === :auto
+        overlap_representation = _auto_overlap_representation(
+            fiber, scalar_modes, overlap_max_tensor_bytes, overlap_precision)
+    end
     basis = _normalize_mode_basis(fiber, mode_basis)
     analytic_overlap = overlap_representation in (:analytic_quadrature_cp, :quadrature)
     overlap_representation === :analytic_quadrature_cp &&
         !(fiber isa GRIN && basis == :HG) && throw(ArgumentError(
         "overlap_representation=:analytic_quadrature_cp requires a GRIN fiber " *
         "with mode_basis=:HG."))
-    overlap_representation === :quadrature && !(fiber isa GRIN) && throw(ArgumentError(
-        "overlap_representation=:quadrature currently requires a GRIN fiber " *
-        "(mode_basis :HG or :LP)."))
+
     quadrature_order = if overlap_quadrature_order !== nothing
         Int(overlap_quadrature_order)
-    elseif analytic_overlap
-        2 * maximum(label.order for label in _grin_hg_labels(num_modes)) + 1
+    elseif analytic_overlap && fiber isa GRIN
+        labels_for_order = basis == :LP ? _grin_lp_labels(scalar_modes) :
+                           _grin_hg_labels(scalar_modes)
+        2 * maximum(label.order for label in labels_for_order) + 1
     else
         48
     end
@@ -1449,8 +1490,8 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
         "dispersion_fit_order must be smaller than dispersion_samples."))
 
     if fiber isa GRIN
-        labels = basis == :HG ? _grin_hg_labels(num_modes) :
-                               _grin_lp_labels(num_modes)
+        labels = basis == :HG ? _grin_hg_labels(scalar_modes) :
+                               _grin_lp_labels(scalar_modes)
         # The carrier check gives a direct supported-mode error before any
         # overlap work is done.
         beta0 = [_grin_beta(fiber, material, label, fiber.lambda0)
@@ -1461,7 +1502,7 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
         beta_samples = _analytic_beta_samples(
             fiber, material, labels, offsets, omega0)
     elseif fiber isa StepIndex
-        labels = _step_labels(fiber, num_modes)
+        labels = _step_labels(fiber, scalar_modes)
         beta0 = [_step_beta(fiber, material, label, fiber.lambda0)
                  for label in labels]
         x, y = _analytic_grid(fiber, labels; grid_size=grid_size,
@@ -1484,6 +1525,20 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
             arpack_ncv=arpack_ncv, tracking_padding=tracking_padding)
     end
 
+    if vector
+        weak = _weak_guidance_vector_modes(fiber, material, labels, fields, x, y,
+                                           beta_samples, offsets, omega0; quadrature_order)
+        modes = VectorModeData(x, y, weak.fields, beta0[weak.scalar_of] .+ weak.delta0,
+                               weak.labels, fiber.lambda0, labels, weak.U, weak.delta0)
+        beta = _fit_taylor_beta(offsets, weak.samples, beta_order, dispersion_fit_order)
+        overlap_settings = (representation=:vector_quadrature,
+                            quadrature_order=fiber isa GRIN ? quadrature_order : nothing)
+        config = _fiber_config(fiber, material, modes, polarization_value, basis, beta_order,
+                               float(dispersion_span), dispersion_samples,
+                               dispersion_fit_order, overlap_settings)
+        return FiberProperties(beta, weak.overlap, _material_raman(material), modes,
+                               config, _material_n2(material), omega0)
+    end
     modes = FiberModeData(x, y, fields, beta0, labels, fiber.lambda0)
     beta = _fit_taylor_beta(offsets, beta_samples, beta_order,
                             dispersion_fit_order)
@@ -1494,8 +1549,11 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                          precision=overlap_precision,
                          max_tensor_bytes=overlap_max_tensor_bytes)
     elseif overlap_representation === :quadrature
-        _grin_quadrature_nodal_overlap(fiber, material, labels, fields, basis, x, y;
-                                       quadrature_order)
+        fiber isa GRIN ?
+            _grin_quadrature_nodal_overlap(fiber, material, labels, fields, basis, x, y;
+                                           quadrature_order) :
+        fiber isa StepIndex ? _step_quadrature_nodal_overlap(fiber, labels, fields, x, y) :
+            _grid_nodal_overlap(fields, x, y)
     elseif analytic_overlap
         _grin_hg_aligned_quadrature_cp(
             fiber, labels, fields, x, y; quadrature_order)
@@ -1505,6 +1563,7 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
     end
     overlap_settings = (
         representation=overlap_representation,
+        requested=requested_representation,
         quadrature_order=quadrature_order,
         chunk_points=Int(overlap_chunk_points),
         max_workspace_bytes=overlap_max_workspace_bytes,
@@ -1543,4 +1602,41 @@ function _grin_quadrature_nodal_overlap(fiber::GRIN, material, labels, fields, b
     return _hg_rotate_nodal(hg, hg_fields, fields, [l.order for l in labels],
                             [l.order for l in hg_labels], x, y;
                             description=description * ", rotated to " * string(basis))
+end
+
+
+# Automatic choice of an exact overlap representation (see the docstring of
+# compute_fiber_properties). Calibrated crossovers: dense wins up to about
+# 10–20 modes on the CPU; quadrature from about 50.
+function _auto_overlap_representation(fiber, num_modes, max_tensor_bytes, precision)
+    budget = max_tensor_bytes === nothing ? Sys.total_memory() ÷ 2 : max_tensor_bytes
+    dense_fits = float(num_modes)^4 * sizeof(precision) <= budget
+    if fiber isa IndexProfile
+        nodes = length(fiber.x) * length(fiber.y)
+        return dense_fits && (num_modes <= 16 || float(num_modes)^3 <= 4nodes) ?
+               :dense : :quadrature
+    end
+    return dense_fits && num_modes <= 16 ? :dense : :quadrature
+end
+
+# Exact polar rule for step-index LP modes (analytic radial functions).
+function _step_quadrature_nodal_overlap(fiber::StepIndex, labels, fields, x, y)
+    signs = _lp_signs(fiber, labels, fields, x, y)
+    values, weights = _step_nodal_values(fiber, labels, signs)
+    return NodalOverlap(values, weights; description="step-index LP, polar rule")
+end
+
+# Rectangle rule on the sampling grid: the same discrete integral as the dense
+# overlap of sampled modes, dropping nodes where every mode is negligible.
+function _grid_nodal_overlap(fields, x, y; threshold=1e-16)
+    eltype(fields) <: Real || throw(ArgumentError(
+        "The grid-rule quadrature needs real sampled modes."))
+    dx = _uniform_grid_step(x; name=:x)
+    dy = _uniform_grid_step(y; name=:y)
+    ny, nx, nm = size(fields)
+    flat = reshape(fields, ny * nx, nm)
+    power = vec(sum(abs2, flat; dims=2))
+    keep = findall(>(threshold * maximum(power)), power)
+    return NodalOverlap(Matrix(transpose(flat[keep, :])), fill(dx * dy, length(keep));
+                        description="sampled-grid rectangle rule, $(length(keep)) nodes")
 end
