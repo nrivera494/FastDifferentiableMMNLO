@@ -46,12 +46,16 @@ _evaluator_kind(::_TensorEvaluator) = :tensor
 _evaluator_kind(evaluator::_ScalarCPEvaluator) =
     Symbol(:scalar_cp_, _mmgnlse_scalar_cp_kernel_kind(evaluator.workspace))
 
-function _select_evaluator(parameters, cache, nt::Int, nm::Int, np::Int)
+function _select_evaluator(parameters, cache, nt::Int, nm::Int, np::Int;
+                           threads=nothing)
     T = _mmgnlse_cache_precision(cache)
     overlap = _mmgnlse_cache_overlap(cache, parameters)
     if overlap isa NodalOverlap
-        _stream_eligible(overlap, parameters, np) &&
-            return _StreamingNodalEvaluator(overlap, cache, parameters, nt)
+        if _stream_eligible(overlap, parameters, np)
+            nchunks = threads === nothing ? _stream_default_chunks(nt, 32) :
+                      max(1, Int(threads))
+            return _StreamingNodalEvaluator(overlap, cache, parameters, nt; nchunks)
+        end
         return _NodalEvaluator(overlap, cache, nt, np)
     end
     S = parameters.S
@@ -90,9 +94,10 @@ end
 
 function _RK4IPEngine(parameters, ::Type{T}=Float64;
                       cache=_mmgnlse_solver_cache(parameters, T),
-                      evaluator=nothing) where {T<:AbstractFloat}
+                      evaluator=nothing, threads=nothing) where {T<:AbstractFloat}
     nt, nm, np = _mmgnlse_public_shape(parameters)
-    evaluator = something(evaluator, _select_evaluator(parameters, cache, nt, nm, np))
+    evaluator = something(evaluator,
+                          _select_evaluator(parameters, cache, nt, nm, np; threads))
     buffer() = zeros(Complex{T}, nt, nm, np)
     buffers = ntuple(_ -> buffer(), 16)
     constant = _profile_is_z_constant(parameters.alpha) &&

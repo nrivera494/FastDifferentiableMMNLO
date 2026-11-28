@@ -41,6 +41,15 @@ Every correction that changes numbers relative to v0 is listed under
   It uses the forward step, so `dz_adj` must equal it. Pass
   `adjoint_mode=:continuous` for the previous behaviour.
 
+### Changed behaviour
+
+- **Ensemble random streams.** Each trajectory now draws from its own
+  stream derived from `seed`, so results do not depend on the thread count.
+  The sampled input noise is no longer kept unless `keep_input_noise=true`
+  (it was `noise.photon_noise`, which takes gigabytes for large ensembles).
+  Seeded ensembles therefore give different, equally valid samples than in
+  v0.
+
 ### Fixed
 
 - `MMGNLSEParameters(...; S=x)` with an unsupported `x` raised a
@@ -106,6 +115,15 @@ Every correction that changes numbers relative to v0 is listed under
     stage with 4 threads.
   - 1,035 modes, Nt 8192: 421 ms per RK4IP step in Float32 with 10 threads, so
     1 m at 100 µm steps takes about 1.2 h. Setup takes 1.5 s.
+
+- **Parallel ensembles.** `solve_mmgnlse_stochastic` runs trajectories on
+  `Threads.nthreads()` workers (`parallel=:auto | :trajectories | :serial`).
+  Each worker has its own engine with single-threaded FFTW, BLAS and nodal
+  kernels. Storage options:
+  - `store=:fields` keeps every saved plane;
+  - `store=:final` keeps only the last plane;
+  - `store=:none` with `observables=(...)` keeps only the values, an array
+    `observables × planes × trajectories`.
 
 ### Added (previously only on unpublished branches)
 

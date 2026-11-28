@@ -11,4 +11,5 @@ using PulsePropagation
     include("precision.jl")
     include("nodal.jl")
     include("nodal_stream.jl")
+    include("ensembles.jl")
 end

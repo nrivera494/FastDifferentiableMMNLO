@@ -894,25 +894,6 @@ function _mmgnlse_noise_specification(noise,
     return result
 end
 
-function _mmgnlse_sample_initial_noise(parameters::MMGNLSEParameters,
-                                        noise,
-                                        ntraj::Integer,
-                                        rng::AbstractRNG)
-    ntraj > 0 || throw(ArgumentError("ntraj must be positive."))
-    target = parameter_field_shape(parameters)
-    fano = _mmgnlse_noise_specification(noise, target)
-    weights = _mmgnlse_photon_weights(parameters)
-    delta_b = zeros(ComplexF64, target..., ntraj)
-    @inbounds for trajectory in 1:ntraj,
-                  polarization in 1:target[3], mode in 1:target[2],
-                  frequency in 1:target[1]
-        weights[frequency] > 0 || continue
-        scale = sqrt(fano[frequency, mode, polarization]) / 2
-        delta_b[frequency, mode, polarization, trajectory] =
-            scale * (randn(rng) + im * randn(rng))
-    end
-    return fano, weights, delta_b
-end
 
 function _mmgnlse_add_photon_noise(initial_field, delta_b, weights)
     spectrum = fftshift(ifft(initial_field, 1), 1)
@@ -927,59 +908,6 @@ function _mmgnlse_add_photon_noise(initial_field, delta_b, weights)
     return fft(ifftshift(noisy_spectrum, 1), 1)
 end
 
-"""
-    solve_mmgnlse_stochastic(initial_field, parameters, dz, ntraj;
-                             noise=1, seed=nothing, rng=nothing, kwargs...)
-
-Propagate an ensemble with initial complex Gaussian noise in photon-bin
-coordinates. `noise` is the Fano factor: a scalar is uniform, a vector is
-frequency-dependent, and positional singleton arrays may additionally select
-mode and polarization. Each independent component is sampled as
-`delta_B = sqrt(F)/2 * (xi1 + i*xi2)`. No distributed Langevin source is added.
-"""
-function solve_mmgnlse_stochastic(initial_field,
-                                   parameters::MMGNLSEParameters,
-                                   dz::Real,
-                                   ntraj::Integer;
-                                   noise=1,
-                                   seed=nothing,
-                                   rng=nothing,
-                                   kwargs...)
-    ntraj > 0 || throw(ArgumentError("ntraj must be positive."))
-    seed === nothing || seed isa Integer || throw(ArgumentError(
-        "seed must be an integer or nothing."))
-    seed === nothing || rng === nothing || throw(ArgumentError(
-        "Supply at most one of seed and rng."))
-    active_rng = seed === nothing ?
-        (rng === nothing ? Random.default_rng() : rng) : MersenneTwister(seed)
-    active_rng isa AbstractRNG || throw(ArgumentError(
-        "rng must be an AbstractRNG."))
-
-    mean_field = _mmgnlse_validate_initial_field(initial_field, parameters)
-    fano, weights, delta_b = _mmgnlse_sample_initial_noise(
-        parameters, noise, ntraj, active_rng)
-
-    first_solution = nothing
-    fields = nothing
-    for trajectory in 1:ntraj
-        noisy_field = _mmgnlse_add_photon_noise(
-            mean_field, @view(delta_b[:, :, :, trajectory]), weights)
-        solution = solve_mmgnlse(noisy_field, parameters, dz; kwargs...)
-        if trajectory == 1
-            first_solution = solution
-            nt, nm, np, nz = size(solution.fields)
-            fields = Array{ComplexF64,5}(undef, nt, nm, np, nz, ntraj)
-        else
-            solution.z == first_solution.z || error(
-                "Stochastic trajectories produced inconsistent saved z grids.")
-        end
-        fields[:, :, :, :, trajectory] = solution.fields
-    end
-
-    return MMGNLSEStochasticSolution(
-        z=copy(first_solution.z), fields=fields, parameters=parameters,
-        noise=(fano=fano, photon_noise=delta_b, weights=weights, seed=seed))
-end
 
 function _mmgnlse_stochastic_saved_fields(solution::MMGNLSEStochasticSolution,
                                           z, trajectory)

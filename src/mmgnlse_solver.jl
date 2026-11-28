@@ -25,11 +25,13 @@ Base.@kwdef struct MMGNLSEAdjointSolution{T,A,P,C}
     cache::C = nothing
 end
 
-Base.@kwdef struct MMGNLSEStochasticSolution{T,A,P,N}
+Base.@kwdef struct MMGNLSEStochasticSolution{T,A,P,N,V,O}
     z::Vector{T}
     fields::A
     parameters::P
     noise::N
+    values::V = nothing
+    observables::O = ()
 end
 
 function _mmgnlse_z_index(zgrid, z)
@@ -815,19 +817,8 @@ function _mmgnlse_solve_rk4ip(initial_field, parameters, dz, saveat,
     fields = Array{Complex{T}}(undef, nt, nm, np, length(saved))
     fields[:, :, :, 1] .= initial_field
     field_w = ifft(Complex{T}.(initial_field), 1)
-    next_w = similar(field_w)
-    save_index = 2
-    tolerance = 32eps(Float64) * max(1.0, Float64(parameters.length))
-    for index in 1:length(steps)-1
-        z0, z1 = steps[index], steps[index + 1]
-        _engine_step!(next_w, field_w, engine, z0, z1)
-        field_w, next_w = next_w, field_w
-        if save_index <= length(saved) && abs(z1 - saved[save_index]) <= tolerance
-            @views fields[:, :, :, save_index] .= fft(field_w, 1)
-            save_index += 1
-        end
-    end
-    save_index == length(saved) + 1 || error("Not every requested plane was saved.")
+    _engine_integrate!(fields, field_w, similar(field_w), engine, steps, saved;
+                       save_initial=false)
     return MMGNLSESolution(; z=Float64.(saved), fields,
         parameters, initial_field=copy(initial_field), dz=Float64(dz),
         method=RK4IP(), cache=(; integration_z=Float64.(steps), core=engine.cache,
