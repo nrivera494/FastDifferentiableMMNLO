@@ -347,9 +347,9 @@ Every correction that changes numbers relative to v0 is listed under
     (loss, gain, Raman, detectors). Until it lands, `v1` has no
     distributed-noise ensembles; v0's were single-mode only.
   - `raman_langevin_spectrum` and the Raman noise samplers are kept.
-- **Tracked build outputs** (`output/`, `tmp/`) and the two manual PDFs. A new,
-  shorter manual will replace them. The CP data-analysis notebook moved to
-  `example_notebooks/figure_analysis/`.
+- **Tracked build outputs** (`output/`, `tmp/`) and the two manual PDFs,
+  replaced by the shorter `docs/MANUAL.md`. The CP data-analysis notebook
+  moved to `example_notebooks/figure_analysis/`.
 
 ### Packaging
 
@@ -363,5 +363,7 @@ Every correction that changes numbers relative to v0 is listed under
 
   The examples will get their own environment.
 - Every dependency now has a `[compat]` bound; Julia 1.12 is required.
-- `src/` plus `ext/` went from 27,082 to 20,391 lines; at `v0.1.0` it was
-  24,918, without the bend code and scalar kernels.
+- Removing the old generation took `src/` plus `ext/` from 27,082 to 20,391
+  lines (24,918 at `v0.1.0`, without the bend code and scalar kernels); the
+  v1 additions above (quantum noise and covariance, vector and full-vector
+  modes, dense and streamed kernels, gradients) bring it to 25,534.
