@@ -215,4 +215,27 @@ end
             @test saved == [0.0, 0.02]
         end
     end
+
+    @testset "bent steps use the v1 engine's kernels" begin
+        # Bends used the v0 reference contractions on every step; now the dense
+        # GEMM and nodal evaluators run inside bent and straight steps alike.
+        domain = MMGNLSEDomain(degrees_of_freedom(:time, :space), TimeGrid(2^8, 4.0))
+        fiber = GRIN(; lambda0=1030e-9, core_radius=25e-6, NA=0.2)
+        L = 0.004
+        field = gaussian_pulse(domain, 6; peak_power=5e4, fwhm=0.3)
+        function bent(representation; method=RK4IP(), step=5e-5)
+            props = compute_fiber_properties(fiber, Silica(), 6;
+                                             overlap_representation=representation)
+            bend = Macrobend(BendCoupling(fiber, props), UniformBend(0.01; stop=L))
+            return solve_mmgnlse(field, MMGNLSEParameters(domain, props; length=L), step;
+                                 bend, method)
+        end
+        dense, nodal = bent(:dense), bent(:quadrature)
+        @test dense.cache.evaluator === :dense
+        @test nodal.cache.evaluator in (:nodal, :nodal_streaming)
+        A = get_spectral_field(dense)
+        relative(B) = sqrt(sum(abs2, B - A) / sum(abs2, A))
+        @test relative(get_spectral_field(nodal)) < 1e-5     # dense S carries its grid error
+        @test relative(get_spectral_field(bent(:dense; method=Tsit5(), step=6.25e-6))) < 1e-5
+    end
 end

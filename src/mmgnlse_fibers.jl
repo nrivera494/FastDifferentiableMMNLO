@@ -1087,7 +1087,7 @@ end
 
 function _step_beta(fiber::StepIndex, material, label, wavelength)
     V = 2pi * fiber.core_radius * fiber.NA / wavelength
-    u = _tracked_step_root(label, V)
+    u = _tracked_step_root(label, Float64(V))           # Bessel roots in Float64
     k0 = 2pi / wavelength
     core = _material_index_checked(material, wavelength)
     beta_squared = (k0 * core)^2 - (u / fiber.core_radius)^2
@@ -1291,39 +1291,50 @@ function _dispersion_offsets(lambda0, beta_order, span, samples)
     return collect(range(-float(span), float(span); length=samples)), omega0
 end
 
+# The fit runs in the precision of `values` (128-bit for analytic fibers, see
+# `_analytic_beta_samples`) and rounds the Taylor coefficients to Float64.
 function _fit_taylor_beta(offsets, values, beta_order, fit_order)
     samples, num_modes = size(values)
     fit_order >= beta_order || throw(ArgumentError(
         "dispersion_fit_order must be at least beta_order."))
     fit_order < samples || throw(ArgumentError(
         "dispersion_fit_order must be smaller than dispersion_samples."))
-    span = maximum(abs, offsets)
-    normalized = offsets ./ span
+    T = promote_type(Float64, eltype(values))
+    span = T(maximum(abs, offsets))
+    normalized = T.(offsets) ./ span
     vandermonde = hcat([normalized .^ order for order in 0:fit_order]...)
     center = findmin(abs.(offsets))[2]
     centered_values = values .- transpose(values[center, :])
     polynomial = vandermonde \ centered_values
-    coefficients = zeros(eltype(values), beta_order + 1, num_modes)
+    coefficients = zeros(T, beta_order + 1, num_modes)
     coefficients[1, :] .= values[center, :]
     for order in 1:beta_order
         coefficients[order + 1, :] .=
             factorial(order) .* polynomial[order + 1, :] ./ span^order
     end
-    return TaylorBeta(coefficients)
+    return TaylorBeta(Float64.(coefficients))
 end
 
+# Propagation constants at the dispersion samples, in 128-bit floats. β is about
+# k0 n ≈ 1e7 1/m, so Float64 samples carry ~2e-9 1/m of rounding, while the
+# fifth-order term contributes only ~1e-4 1/m at the edge of the stencil: the
+# fit turned that rounding into ~1e-2 relative noise in β5 (and 1e-3 in β4).
+# Step-index roots stay Float64; their error enters β only as ~1e-13 1/m.
 function _analytic_beta_samples(fiber::Union{GRIN,StepIndex}, material, labels,
                                 offsets, omega0)
-    values = zeros(Float64, length(offsets), length(labels))
-    for (sample, offset) in enumerate(offsets)
-        wavelength = 2pi * _FIBER_C_M_PER_PS / (omega0 + offset)
-        for (mode, label) in enumerate(labels)
-            values[sample, mode] = fiber isa GRIN ?
-                _grin_beta(fiber, material, label, wavelength) :
-                _step_beta(fiber, material, label, wavelength)
+    return setprecision(BigFloat, 128) do
+        values = Matrix{BigFloat}(undef, length(offsets), length(labels))
+        for (sample, offset) in enumerate(offsets)
+            wavelength = 2 * BigFloat(pi) * _FIBER_C_M_PER_PS /
+                         (BigFloat(omega0) + offset)
+            for (mode, label) in enumerate(labels)
+                values[sample, mode] = fiber isa GRIN ?
+                    _grin_beta(fiber, material, label, wavelength) :
+                    _step_beta(fiber, material, label, wavelength)
+            end
         end
+        values
     end
-    return values
 end
 
 function _fd_beta_samples(profile::IndexProfile, material, reference_fields,

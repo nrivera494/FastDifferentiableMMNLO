@@ -606,14 +606,16 @@ function _scalar_beta_derivative(fiber::StepIndex, material, label, wavelength, 
     k0 = 2pi / wavelength
     a, NA = fiber.core_radius, fiber.NA
     V = k0 * a * NA
-    u = _tracked_step_root(label, V)
+    u = _tracked_step_root(label, Float64(V))           # Bessel roots in Float64
     beta = _step_beta(fiber, material, label, wavelength)
-    # du/dV = -f_V / f_u on the characteristic f(u, V) = 0 (central differences).
-    h = 1e-6 * max(u, 1e-3)
-    f_u = (_step_characteristic(label.l, u + h, V) - _step_characteristic(label.l, u - h, V)) / 2h
-    hv = 1e-6 * V
-    f_V = (_step_characteristic(label.l, u, V + hv) - _step_characteristic(label.l, u, V - hv)) / 2hv
-    du_dV = -f_V / f_u
+    # du/dV = (u/V)(1 - κ_l(w)) with κ_l = K_l² / (K_{l-1} K_{l+1}) (Snyder & Love,
+    # step profile), in scaled Bessel functions; replaces central differences of
+    # the characteristic equation, which left ~1e-10 relative noise.
+    w = sqrt(Float64(V)^2 - u^2)
+    l = label.l
+    kappa = SpecialFunctions.besselkx(l, w)^2 /
+            (SpecialFunctions.besselkx(abs(l - 1), w) * SpecialFunctions.besselkx(l + 1, w))
+    du_dV = u / V * (1 - kappa)
     # β² = (k0 n_c)² - (u/a)².
     parameter === :core_radius && return (u^2 / a^3 - (u / a^2) * du_dV * k0 * NA) / beta
     parameter === :NA && return -(u / a^2) * du_dV * k0 * a / beta
@@ -642,9 +644,10 @@ Derivative of the `TaylorBeta` coefficients that `compute_fiber_properties`
 returns with respect to the fiber `parameter` (`:core_radius` or `:NA`), for
 `GRIN` and `StepIndex` fibers (scalar or weak-guidance vector modes): an array
 shaped like `props.beta.coefficients` (ps^k/m per unit of the parameter). The
-scalar β derivatives are analytic (GRIN closed form, implicit derivative of the
-step-index characteristic equation); the Taylor fit is linear in the samples,
-so it carries them exactly. Combine with
+scalar β derivatives are analytic (GRIN closed form; step index from
+`du/dV = (u/V)(1 - K_l²/(K_{l-1} K_{l+1}))`), evaluated and fitted in 128-bit
+floats like the β samples; the Taylor fit is linear in the samples, so it
+carries them exactly. Combine with
 `get_parameter_gradients(adjoint).beta` for dJ/dparameter through β. For GRIN
 the overlap scales exactly as `k0 NA / a`, which `get_parameter_gradients(…).n2`
 covers: `dJ/dlnS = n2 · dJ/dn2`.
@@ -665,10 +668,17 @@ function beta_sensitivity(fiber::Union{GRIN,StepIndex}, material, num_modes::Int
                               _step_labels(fiber, scalar_modes)
     offsets, omega0 = _dispersion_offsets(fiber.lambda0, beta_order, dispersion_span,
                                           dispersion_samples)
-    derivative = zeros(length(offsets), length(labels))
-    for (k, offset) in enumerate(offsets), (m, label) in enumerate(labels)
-        wavelength = 2pi * _FIBER_C_M_PER_PS / (omega0 + offset)
-        derivative[k, m] = _scalar_beta_derivative(fiber, material, label, wavelength, parameter)
+    # In 128-bit floats, like the β samples of compute_fiber_properties: the
+    # derivative is dominated by a smooth part, and Float64 rounding of it would
+    # swamp its high-order Taylor coefficients.
+    derivative = setprecision(BigFloat, 128) do
+        samples = Matrix{BigFloat}(undef, length(offsets), length(labels))
+        for (k, offset) in enumerate(offsets), (m, label) in enumerate(labels)
+            wavelength = 2 * BigFloat(pi) * _FIBER_C_M_PER_PS / (BigFloat(omega0) + offset)
+            samples[k, m] = _scalar_beta_derivative(fiber, material, label, wavelength,
+                                                    parameter)
+        end
+        samples
     end
     if vector
         signs = ones(length(labels))                 # δβ does not depend on the signs

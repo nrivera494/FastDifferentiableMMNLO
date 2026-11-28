@@ -12,17 +12,18 @@ using LinearAlgebra
         value = getproperty(fiber, parameter)
         rebuilt(x) = parameter === :core_radius ? typeof(fiber)(fiber.lambda0, x, fiber.NA) :
                                                 typeof(fiber)(fiber.lambda0, fiber.core_radius, x)
-        # β ≈ 6e6 1/m is resolved to ~1e-9 1/m, so finite differences of the fitted
-        # higher-order coefficients are noise-limited (β2 barely depends on the
-        # design). Check the samples and the β0 row, where differences are well
-        # conditioned; the end-to-end test below exercises every order.
+        # The β samples and their fit are 128-bit for analytic fibers, so finite
+        # differences of every fitted order are clean (they were noise-limited
+        # beyond β0 when β ≈ 6e6 1/m was rounded to Float64).
         h = 1e-3 * value
         beta(x) = compute_fiber_properties(rebuilt(x), Silica(), M; polarization, beta_order=3,
             overlap_representation=polarization === :vector ? :quadrature : :dense,
             grid_size=33).beta.coefficients
         fd = (beta(value + h) .- beta(value - h)) ./ 2h
         @test size(sens) == size(fd)
-        @test maximum(abs, sens[1, :] .- fd[1, :]) <= 1e-4 * maximum(abs, fd[1, :])
+        for k in axes(fd, 1)
+            @test maximum(abs, sens[k, :] .- fd[k, :]) <= 1e-4 * maximum(abs, fd[k, :])
+        end
         if polarization === :scalar
             labels = fiber isa GRIN ? PulsePropagation._grin_hg_labels(M) :
                                       PulsePropagation._step_labels(fiber, M)
@@ -35,6 +36,28 @@ using LinearAlgebra
                               beta_of(rebuilt(value - h), label, λ)) / 2h
                 @test analytic ≈ difference rtol=1e-4
             end
+        end
+    end
+
+    @testset "the dispersion fit resolves every order" begin
+        # A 1e-13 change of the radius must not move the fitted coefficients by
+        # more than rounding: GRIN samples are exact closed forms in 128-bit
+        # floats; step-index roots are Float64, which leaves ~1e-6 in β5.
+        for (fiber_at, floor) in ((a -> GRIN(; lambda0=1030e-9, core_radius=a, NA=0.2), 1e-13),
+                                  (a -> StepIndex(; lambda0=1550e-9, core_radius=a, NA=0.14), 1e-4))
+            b0 = compute_fiber_properties(fiber_at(25e-6), Silica(), 6).beta.coefficients
+            b1 = compute_fiber_properties(fiber_at(25e-6 * (1 + 1e-13)), Silica(), 6).beta.coefficients
+            for k in axes(b0, 1)
+                @test maximum(abs, b1[k, :] .- b0[k, :]) <= floor * maximum(abs, b0[k, :])
+            end
+        end
+        fiber(a) = GRIN(; lambda0=1030e-9, core_radius=a, NA=0.2)
+        sens = beta_sensitivity(fiber(25e-6), Silica(), 6)                # beta_order 5
+        h = 2e-9
+        fd = (compute_fiber_properties(fiber(25e-6 + h), Silica(), 6).beta.coefficients .-
+              compute_fiber_properties(fiber(25e-6 - h), Silica(), 6).beta.coefficients) ./ 2h
+        for k in axes(sens, 1)
+            @test maximum(abs, sens[k, :] .- fd[k, :]) <= 1e-6 * maximum(abs, sens[k, :])
         end
     end
 

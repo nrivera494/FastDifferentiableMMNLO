@@ -59,7 +59,9 @@ props = compute_fiber_properties(fiber, Silica(), num_modes;
     grid_size=129)
 ```
 
-`props.beta` is a `TaylorBeta` fitted over `±dispersion_span` rad/ps,
+`props.beta` is a `TaylorBeta` fitted over `±dispersion_span` rad/ps (for
+GRIN and step-index fibers the samples and the fit are 128-bit, so every order
+is accurate),
 `props.S` the overlap, `props.modes` the carrier modes (`mode_fields`,
 `mode_grid`, `propagation_constants`), and `props.config` records every
 choice, including the overlap representation actually used.
@@ -153,7 +155,8 @@ solution; z)` and the adjoint seed `terminal_condition(obs, solution)`.
 store a solution as JLD2 data with a checksummed TOML sidecar;
 `save_fiber_properties` and `load_fiber_properties` do the same for mode
 solves.
-Bends: `solve_mmgnlse(...; bend=Macrobend(coupling, curvature_profile))`.
+Bends: `solve_mmgnlse(...; bend=Macrobend(coupling, curvature_profile))`
+(Float64, fixed step, any overlap representation).
 The full-field (3+1D) solvers run on CUDA only.
 
 ## 7. Gradients

@@ -907,8 +907,10 @@ rounding.
 
 Pass `bend=Macrobend(coupling, profile)` to add z-dependent linear bend
 coupling (Float64, fixed step). With `RK4IP()` the linear half step is
-diagonalized per frequency; on the CPU any other ODE method integrates the
-full right-hand side and serves as a reference. The CUDA backends support
+diagonalized per frequency and the nonlinear terms use the same kernels as a
+straight fiber (dense, nodal or CP); on the CPU any other ODE method
+integrates the full right-hand side and serves as a reference (it needs much
+shorter steps: it treats the intermodal β differences explicitly). The CUDA backends support
 bends for a spatial CP overlap and one polarization.
 """
 function solve_mmgnlse(initial_field, parameters::MMGNLSEParameters, dz;

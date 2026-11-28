@@ -923,7 +923,6 @@ end
 function _mmgnlse_solve_bend_rk4ip(initial_field, parameters, dz, steps, saved,
                                    curvatures, cache, bend, diagnostics)
     nt, nm, np = size(initial_field)
-    use_cp = _mmgnlse_use_scalar_cp_fast_path(parameters, initial_field)
     fields = Array{ComplexF64}(undef, nt, nm, np, length(saved))
     fields[:, :, :, 1] .= initial_field
     beta_slices = _bend_beta_slices(cache)
@@ -932,32 +931,23 @@ function _mmgnlse_solve_bend_rk4ip(initial_field, parameters, dz, steps, saved,
     tolerance = 32eps(Float64) * max(1.0, Float64(parameters.length))
     save_index = 2
 
-    if use_cp
-        workspace = _mmgnlse_scalar_cp_workspace(parameters.S, nt, nm)
-        field_w = reshape(ifft(initial_field, 1), nt, nm)
-        next_field = workspace.next_field
-        nonlinear! = (out, x) -> _mmgnlse_scalar_cp_nonlinear!(
-            reshape(out, nt, nm), reshape(x, nt, nm), cache, workspace)
-    else
-        workspace = nothing
-        field_w = ifft(initial_field, 1)
-        next_field = similar(field_w)
-        nonlinear! = (out, x) -> (out .= _mmgnlse_nonlinear_spectral(
-            x, parameters, cache))
-    end
+    # Straight steps are v1 engine steps; bent steps use the engine's nonlinear
+    # evaluator (dense GEMM, nodal quadrature or scalar CP kernels) inside an
+    # RK4IP step whose half-step propagator mixes the modes.
+    engine = _RK4IPEngine(parameters, Float64; cache)
+    nonlinear! = cache.nonlinear_active ?
+        ((out, x) -> _engine_nonlinear!(out, x, engine)) :
+        ((out, x) -> fill!(out, 0))
+    field_w = ifft(ComplexF64.(initial_field), 1)
+    next_field = similar(field_w)
     dense_ws = _BendWorkspace(zeros(ComplexF64, nt, nm, np))
     dense_steps = 0
 
     for index in 1:length(steps)-1
         z0, z1 = steps[index], steps[index + 1]
         kappa_x, kappa_y = curvatures[index]
-        straight = iszero(kappa_x) && iszero(kappa_y) && !bend.force_dense
-        if straight && use_cp
-            _mmgnlse_scalar_cp_step!(next_field, field_w, parameters, cache,
-                                     workspace, z0, z1)
-            field_w, next_field = next_field, field_w
-        elseif straight
-            field_w = _mmgnlse_rk4ip_step(field_w, parameters, z0, z1, cache)
+        if iszero(kappa_x) && iszero(kappa_y) && !bend.force_dense
+            _engine_step!(next_field, field_w, engine, z0, z1)
         else
             step = z1 - z0
             # Accumulated step grids differ in the last bits; a 13-digit key
@@ -967,14 +957,12 @@ function _mmgnlse_solve_bend_rk4ip(initial_field, parameters, dz, steps, saved,
                 _bend_half_propagator(bend.coupling, beta_slices, omega_raw,
                                       Float64(parameters.omega0),
                                       key[1], key[2], step / 2))
-            out = reshape(next_field, nt, nm, np)
-            _bend_rk4ip_step!(out, reshape(field_w, nt, nm, np), step,
-                              propagator, nonlinear!, dense_ws)
-            field_w, next_field = next_field, field_w
+            _bend_rk4ip_step!(next_field, field_w, step, propagator, nonlinear!, dense_ws)
             dense_steps += 1
         end
+        field_w, next_field = next_field, field_w
         if save_index <= length(saved) && abs(z1 - saved[save_index]) <= tolerance
-            fields[:, :, :, save_index] .= reshape(fft(field_w, 1), nt, nm, np)
+            fields[:, :, :, save_index] .= fft(field_w, 1)
             save_index += 1
         end
     end
@@ -986,12 +974,10 @@ function _mmgnlse_solve_bend_rk4ip(initial_field, parameters, dz, steps, saved,
                    diagnostics.step_curvature, diagnostics.neff_margin,
                    dense_steps, propagator_builds=misses,
                    propagator_cache_hits=hits)
-    core = use_cp ? (integration_z=collect(steps), core=cache,
-                     workspace=workspace, bend=bend_record) :
-                    (integration_z=collect(steps), core=cache, bend=bend_record)
     return MMGNLSESolution(; z=Float64.(saved), fields, parameters,
         initial_field=copy(initial_field), dz=Float64(dz), method=RK4IP(),
-        cache=core)
+        cache=(integration_z=collect(steps), core=cache,
+               evaluator=_evaluator_kind(engine.evaluator), bend=bend_record))
 end
 
 # Precomputed Q_x(omega) and Q_y(omega), shaped (nm, nm, nt), so that

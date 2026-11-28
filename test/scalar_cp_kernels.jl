@@ -261,8 +261,7 @@ end
             solve_mmgnlse(field, parameters, 1e-4; bend)
         end
         @test fast.cache.bend.dense_steps > 0
-        @test _SK._mmgnlse_scalar_cp_kernel_kind(fast.cache.workspace) ===
-              :separable
+        @test fast.cache.evaluator === :scalar_cp_separable
         @test _sk_relerr(fast.fields, reference.fields) < 1e-10
         straight = solve_mmgnlse(field, parameters, 1e-4; saveat=0.002)
         zero_bend = solve_mmgnlse(field, parameters, 1e-4; saveat=0.002,

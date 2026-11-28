@@ -36,6 +36,19 @@ Every correction that changes numbers relative to v0 is listed under
     rises by 0.43 % at every length; the vacuum and Gordon–Haus parts are
     unchanged.
 
+- **Higher-order dispersion coefficients.** `compute_fiber_properties`
+  fitted the Taylor coefficients to Float64 samples of β ≈ 1e7 1/m, whose
+  rounding (~2e-9 1/m) the fit turned into relative errors of about 3e-7 in
+  β3, 5e-4 in β4 and 7e-3 in β5 (25 µm GRIN fiber at 1030 nm; 2e-7, 1e-5 and
+  1e-3 for a step-index fiber). The samples of GRIN and step-index fibers and
+  the fit are now 128-bit, so these coefficients change by that much (β2 by
+  ~1e-8). GRIN coefficients are now exact to rounding; step-index ones keep
+  ~1e-6 in β5 from their Float64 Bessel roots. Propagation results change
+  negligibly, but finite differences with respect to fiber parameters were
+  noise-dominated at nanometre steps (a 2 % error in a core-radius gradient
+  check) and are now clean. Sampled `IndexProfile` fibers are unchanged
+  (Float64 eigenvalues).
+
 ### Changed defaults
 
 - `solve_adjoint` now defaults to `adjoint_mode=:discrete_rk4ip`, the exact
@@ -97,6 +110,20 @@ Every correction that changes numbers relative to v0 is listed under
 
 ### Fixed
 
+- **Bent fibers run on the v1 engine.** With `bend=Macrobend(...)`,
+  `solve_mmgnlse` evaluated the nonlinear terms with the v0 reference
+  contractions on every step, bent or straight. Straight steps are now engine
+  steps, and bent steps call the engine's evaluator inside the mode-mixing
+  RK4IP step: 4.6 ms per step for 10 dense GRIN modes at Nt = 1,024 (about
+  0.6 s before, on a busy machine), and quadrature overlaps work with bends
+  (21 GRIN modes, 3.7 ms per step). Results agree with the ODE reference.
+- **`beta_sensitivity` at high orders.** Its derivative samples are now 128-bit
+  like the β samples, and the step-index `du/dV` is the closed form
+  `(u/V)(1 − K_l²/(K_{l−1} K_{l+1}))` instead of central differences of the
+  characteristic equation (1e-10 relative noise). Against finite differences
+  of the rebuilt fiber it agrees to 1e-9 at every order for GRIN fibers (β5 was
+  2e-3 off) and to 1e-4 through β4 for step-index fibers (β4 and β5 were 40 %
+  and 110 % off).
 - **Matched noise with compressed overlaps** (found while porting the
   notebooks; never released). `quantum_covariance` and the default, matched
   ensembles rejected `cp_compress` results, whose factors are complex, and
@@ -387,22 +414,6 @@ Every correction that changes numbers relative to v0 is listed under
   v0 behaviour and stays the default; results at dt ≲ 3 fs are unaffected at
   the percent level. `raman=BandLimited(AnisotropicRaman())` (new) uses the
   analytic spectrum at the grid frequencies instead, exact on any grid.
-
-- **Bent fibers do not use the v1 engine yet.** With `bend=Macrobend(...)`
-  and a dense overlap, `solve_mmgnlse` evaluates the nonlinear terms with the
-  v0 reference contractions on every step, bent or straight, instead of the
-  pair-channel GEMM kernel, so bends run at v0 speed (about 0.6 s per step
-  at 10 modes and Nt = 1,024 on a busy M5, against 5 ms for the straight
-  engine on an idle one). Scalar CP overlaps keep their fast kernel.
-
-- **High-order Taylor coefficients carry fit noise.** `compute_fiber_properties`
-  fits 13 dispersion samples with a 12th-order polynomial; roundoff leaves a
-  relative noise of about 1e-8 in β2, 1.5e-7 in β3, 7e-4 in β4 and 7e-3 in β5
-  (25 µm GRIN fiber at 1030 nm, measured by rebuilding the fiber at a radius
-  changed by 1e-13). This is negligible for propagation, but finite
-  differences of outputs with respect to fiber parameters at nanometre steps
-  pick it up; use `beta_order=3` for such checks. `beta_sensitivity` is
-  analytic and unaffected (also present in v0).
 
 ### Removed
 
