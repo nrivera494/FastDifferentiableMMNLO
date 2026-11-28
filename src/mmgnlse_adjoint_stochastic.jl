@@ -383,20 +383,24 @@ function _mmgnlse_discrete_forward_spec(
         dz_forward === nothing || throw(ArgumentError(
             "dz_forward is only valid when initial_field is supplied."))
         forward_solution.method isa RK4IP || throw(ArgumentError(
-            "adjoint_mode=:discrete_rk4ip requires an RK4IP forward solution."))
+            "The discrete adjoint (adjoint_mode=:discrete_rk4ip, the " *
+            "default) needs an RK4IP forward solution; pass " *
+            "adjoint_mode=:continuous for other forward methods."))
         if forward_solution.cache !== nothing &&
            hasproperty(forward_solution.cache, :adaptive) &&
            getproperty(forward_solution.cache, :adaptive)
             throw(ArgumentError(
-                "adjoint_mode=:discrete_rk4ip currently requires a " *
-                "fixed-step forward solution."))
+                "The discrete adjoint (adjoint_mode=:discrete_rk4ip, the " *
+                "default) needs a fixed-step forward solution; pass " *
+                "adjoint_mode=:continuous for an adaptive one."))
         end
         if forward_solution.cache !== nothing &&
            hasproperty(forward_solution.cache, :precision) &&
            getproperty(forward_solution.cache, :precision) !== :float64
             throw(ArgumentError(
-                "adjoint_mode=:discrete_rk4ip replays in Float64; " *
-                "rerun the forward solve with precision=:float64."))
+                "The discrete adjoint (adjoint_mode=:discrete_rk4ip, the " *
+                "default) replays in Float64; rerun the forward solve with " *
+                "precision=:float64 or pass adjoint_mode=:continuous."))
         end
         step = Float64(forward_solution.dz)
         initial = _mmgnlse_validate_initial_field(
@@ -425,8 +429,10 @@ function _mmgnlse_discrete_forward_spec(
 
     tolerance = 128eps(Float64) * max(1.0, abs(step), abs(float(dz_adj)))
     abs(Float64(dz_adj) - step) <= tolerance || throw(ArgumentError(
-        "For adjoint_mode=:discrete_rk4ip, dz_adj must equal the nominal " *
-        "forward step ($step); got $(Float64(dz_adj))."))
+        "The discrete adjoint (adjoint_mode=:discrete_rk4ip, the default) " *
+        "uses the forward step, so dz_adj must equal it ($step); got " *
+        "$(Float64(dz_adj)). Pass adjoint_mode=:continuous to integrate " *
+        "the adjoint on a different grid."))
     first(integration_z) == 0 || throw(ArgumentError(
         "The forward integration grid must begin at z=0."))
     last(integration_z) == parameters.length || throw(ArgumentError(
@@ -637,13 +643,27 @@ end
                   forward_solution=nothing, initial_field=nothing,
                   dz_forward=nothing, method=Vern9(), units=:power,
                   saveat=nothing, backend=:cpu, device=nothing,
-                  synchronize=true, adjoint_mode=:continuous,
+                  synchronize=true, adjoint_mode=:discrete_rk4ip,
                   checkpoint_stride=:auto)
 
-Integrate the continuous MMGNLSE adjoint backward in the interaction picture
-with fixed-step `Vern9`. Dispersion and longitudinally varying gain/loss are
-applied through their exact diagonal propagators; `Vern9` integrates only the
-nonlinear VJP.
+Propagate the MMGNLSE adjoint backward from the terminal cotangent `lambda`.
+
+By default (`adjoint_mode=:discrete_rk4ip`) this is the exact adjoint of the
+fixed-step RK4IP forward map, so gradients match finite differences of the
+forward solver at any step size. It needs an RK4IP, fixed-step, Float64
+forward solution and uses its step: `dz_adj` must equal `dz_forward` (or the
+nominal step of `forward_solution`). It replays bounded segments between
+uniformly spaced checkpoints; `checkpoint_stride=:auto` uses at most 256
+forward steps per segment. The nonlinear pullback is the same analytic Kerr
+and Raman VJP as the continuous adjoint.
+
+`adjoint_mode=:continuous` instead integrates the continuous adjoint equation
+in the interaction picture with fixed-step `Vern9` on its own grid `dz_adj`,
+interpolating the forward field between saved steps; it converges to the
+discrete result as both steps shrink. Dispersion and longitudinally varying
+gain/loss are applied through their exact diagonal propagators; `Vern9`
+integrates only the nonlinear VJP. `method` applies to this mode only.
+
 `lambda` is the centered, negative-to-positive spectral Wirtinger derivative
 `dJ/dconj(Aomega(L))`, with public shape `(frequency, mode, polarization)`.
 
@@ -658,14 +678,8 @@ policy as `solve_mmgnlse`: `:cuda` is the baseline CP implementation,
 `:cuda_cp_optimized` enables rank-agnostic CP optimizations only, and
 `:cuda_optimized` additionally enables rank-tuned choices.
 
-Set `adjoint_mode=:discrete_rk4ip` to differentiate the exact fixed-step
-RK4IP forward map in Float64. Mixed-precision forward solutions are rejected
-because their replay would use a different numerical map. This mode requires
-`dz_adj == dz_forward` (or the nominal
-step of `forward_solution`) and replays bounded segments between uniformly
-spaced checkpoints. `checkpoint_stride=:auto` currently uses at most 256
-forward steps per replay segment. The discrete nonlinear pullback uses the
-same analytic Kerr and Raman VJP as the continuous adjoint.
+Mixed-precision forward solutions are rejected by the discrete adjoint
+because their replay would use a different numerical map.
 """
 function solve_adjoint(lambda_terminal::AbstractArray{<:Number,3},
                        parameters::MMGNLSEParameters,
@@ -679,7 +693,7 @@ function solve_adjoint(lambda_terminal::AbstractArray{<:Number,3},
                        backend=:cpu,
                        device=nothing,
                        synchronize::Bool=true,
-                       adjoint_mode::Symbol=:continuous,
+                       adjoint_mode::Symbol=:discrete_rk4ip,
                        checkpoint_stride=:auto)
     if forward_solution isa MMGNLSESolution &&
        forward_solution.cache isa NamedTuple &&

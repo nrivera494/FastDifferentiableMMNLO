@@ -134,7 +134,7 @@ end
             checkpoint_stride=3)
         continuous = solve_adjoint(
             terminal, linear_parameters, 1.0e-4;
-            forward_solution=forward)
+            forward_solution=forward, adjoint_mode=:continuous)
         @test get_spectral_field(discrete; z=:initial) ≈
               get_spectral_field(continuous; z=:initial) rtol=5e-13
 
@@ -151,7 +151,8 @@ end
                 checkpoint_stride=2)
             continuous = solve_adjoint(
                 terminal, nonlinear_parameters, dz;
-                forward_solution=nonlinear_forward)
+                forward_solution=nonlinear_forward,
+                adjoint_mode=:continuous)
             numerator = norm(
                 get_spectral_field(discrete; z=:initial) .-
                 get_spectral_field(continuous; z=:initial))

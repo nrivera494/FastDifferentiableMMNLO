@@ -126,7 +126,8 @@ end
             continuous = solve_adjoint(
                 terminal, parameters, dz;
                 forward_solution=forward,
-                backend=:cuda_cp_optimized)
+                backend=:cuda_cp_optimized,
+                adjoint_mode=:continuous)
             initial_discrete = get_spectral_field(discrete; z=:initial)
             push!(errors, norm(initial_discrete .-
                                get_spectral_field(continuous; z=:initial)) /

@@ -76,11 +76,13 @@ try
                 terminal ./= norm(terminal)
                 forward = solve_mmgnlse(initial,parameters,dz;backend,saveat=:steps)
                 adjoint = solve_adjoint(terminal,parameters,dz;
-                    forward_solution=forward,backend,saveat=:steps)
+                    forward_solution=forward,backend,saveat=:steps,
+                    adjoint_mode=:continuous)
                 record_solution!(results,key,adjoint)
                 cpu_forward = solve_mmgnlse(initial,parameters,dz;saveat=:steps)
                 cpu_adjoint = solve_adjoint(terminal,parameters,dz;
-                    forward_solution=cpu_forward,saveat=:steps)
+                    forward_solution=cpu_forward,saveat=:steps,
+                    adjoint_mode=:continuous)
                 # Existing CPU/CUDA continuous solvers have small numerical
                 # differences. Record these for exact before/after comparison;
                 # the one-ppm smoke bound is not the regression tolerance.

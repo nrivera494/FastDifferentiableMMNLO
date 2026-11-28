@@ -2101,7 +2101,7 @@ function PulsePropagation._mmgnlse_solve_adjoint_cuda(
     device=nothing,
     synchronize::Bool=true,
     backend::Symbol=:cuda,
-    adjoint_mode::Symbol=:continuous,
+    adjoint_mode::Symbol=:discrete_rk4ip,
     checkpoint_stride=:auto,
 )
     CUDA.functional() || error(
