@@ -64,6 +64,13 @@ function NodalOverlap(cp::MMGNLSECPDecomposition; description::AbstractString=""
         "Only a spatial-layout CP has a nodal form."))
     cp_is_symmetric(cp) || throw(ArgumentError(
         "Only an exactly tied real CP has a nodal form; use cp_is_symmetric to check."))
+    # The analytic GRIN Hermite-Gauss quadrature keeps its separable form.
+    structure = _grin_hg_quadrature_structure(cp)
+    if structure !== nothing
+        separable = _hg_nodal_overlap(cp, structure;
+            description=isempty(description) ? "GRIN Hermite-Gauss" : description)
+        separable === nothing || return separable
+    end
     return NodalOverlap(real.(cp.U[1]), real.(cp.λ);
                         exact=cp.relative_error == 0,
                         description=isempty(description) ? "tied CP" : description)
@@ -285,6 +292,7 @@ end
 struct _NodalEvaluator{T,O<:NodalOverlap{T},W<:_NodalWorkspace{T},A,PF,PI} <:
        _AbstractNonlinearEvaluator
     overlap::O
+    values::Matrix{T}          # V, nm × Q
     weighted::Matrix{T}        # V .* wᵀ, nm × Q
     workspace::W
     field_t::A
@@ -298,7 +306,8 @@ function _NodalEvaluator(overlap::NodalOverlap{T}, cache, nt::Int, np::Int) wher
     nm = overlap.nmodes
     field_t = zeros(Complex{T}, nt, nm, np)
     out_t = similar(field_t)
-    return _NodalEvaluator(overlap, nodal_values(overlap) .* transpose(overlap.weights),
+    values = Matrix{T}(nodal_values(overlap))
+    return _NodalEvaluator(overlap, values, values .* transpose(overlap.weights),
                            _NodalWorkspace(overlap, nt, np, cache.raman), field_t, out_t,
                            plan_fft!(field_t, 1), plan_ifft!(out_t, 1))
 end
@@ -308,7 +317,7 @@ _evaluator_kind(::_NodalEvaluator) = :nodal
 # Time-domain cubic term of the field already stored in evaluator.field_t.
 function _nodal_cubic!(evaluator::_NodalEvaluator, fraction)
     workspace = evaluator.workspace
-    _nodal_synthesize!(workspace.nodal, evaluator.field_t, nodal_values(evaluator.overlap))
+    _nodal_synthesize!(workspace.nodal, evaluator.field_t, evaluator.values)
     _nodal_response!(workspace, fraction)
     _nodal_analyze!(evaluator.out_t, workspace.response, evaluator.weighted)
     return evaluator.out_t
@@ -334,7 +343,7 @@ function _evaluate_nonlinear_vjp!(out, field_w, cotangent_w, evaluator::_NodalEv
         return out
     end
     workspace = evaluator.workspace
-    V = nodal_values(evaluator.overlap)
+    V = evaluator.values
     # Field at the nodes.
     evaluator.field_t .= field_w
     evaluator.fft! * evaluator.field_t

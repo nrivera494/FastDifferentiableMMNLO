@@ -49,7 +49,11 @@ _evaluator_kind(evaluator::_ScalarCPEvaluator) =
 function _select_evaluator(parameters, cache, nt::Int, nm::Int, np::Int)
     T = _mmgnlse_cache_precision(cache)
     overlap = _mmgnlse_cache_overlap(cache, parameters)
-    overlap isa NodalOverlap && return _NodalEvaluator(overlap, cache, nt, np)
+    if overlap isa NodalOverlap
+        _stream_eligible(overlap, parameters, np) &&
+            return _StreamingNodalEvaluator(overlap, cache, parameters, nt)
+        return _NodalEvaluator(overlap, cache, nt, np)
+    end
     S = parameters.S
     if T === Float64 && np == 1 && S isa MMGNLSECPDecomposition &&
        S.metadata.layout == :spatial

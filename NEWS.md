@@ -85,6 +85,23 @@ Every correction that changes numbers relative to v0 is listed under
   - It is the base for the fast quadrature kernel, vector modes and the
     multimode Raman noise bath. CUDA does not support it yet.
 
+- **Streaming Hermite-Gauss quadrature.**
+  `compute_fiber_properties(GRIN(...), ...; mode_basis=:HG, overlap_representation=:quadrature)`
+  returns the exact Gauss-Hermite rule (order 2g+1) as a `NodalOverlap` with a
+  separable transform. For one polarization, a long enough window and a
+  silica-type Raman model, the solver then uses a streaming evaluator:
+  - cache-sized time blocks;
+  - an exact recursive Raman filter, equal to the FFT filter to rounding;
+  - threads over time chunks.
+
+  It matches the analytic CP kernels to 1e-11 forward and 1e-10 in the
+  adjoint. Its VJP uses the full-array nodal evaluator. Measured on an M5
+  MacBook Pro:
+  - 105 modes, Nt 16384: 10.0 ms (Float32) and 16.8 ms (Float64) per nodal
+    stage with 4 threads.
+  - 1,035 modes, Nt 8192: 421 ms per RK4IP step in Float32 with 10 threads, so
+    1 m at 100 µm steps takes about 1.2 h. Setup takes 1.5 s.
+
 ### Added (previously only on unpublished branches)
 
 - Macrobend coupling `Q(z, ω)` (`BendCoupling`, `Macrobend`, curvature

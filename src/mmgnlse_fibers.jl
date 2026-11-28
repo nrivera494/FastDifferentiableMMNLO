@@ -1419,16 +1419,17 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                                   arpack_ncv=nothing,
                                   tracking_padding::Integer=2)
     num_modes > 0 || throw(ArgumentError("num_modes must be positive."))
-    overlap_representation in (:dense, :quadrature_cp, :analytic_quadrature_cp) ||
+    overlap_representation in (:dense, :quadrature_cp, :analytic_quadrature_cp,
+                               :quadrature) ||
         throw(ArgumentError(
-            "overlap_representation must be :dense, :quadrature_cp, or " *
-            ":analytic_quadrature_cp."))
+            "overlap_representation must be :dense, :quadrature, :quadrature_cp, " *
+            "or :analytic_quadrature_cp."))
     polarization_value = _normalize_polarization(polarization)
     basis = _normalize_mode_basis(fiber, mode_basis)
-    analytic_overlap = overlap_representation === :analytic_quadrature_cp
+    analytic_overlap = overlap_representation in (:analytic_quadrature_cp, :quadrature)
     analytic_overlap && !(fiber isa GRIN && basis == :HG) && throw(ArgumentError(
-        "overlap_representation=:analytic_quadrature_cp requires a GRIN fiber " *
-        "with mode_basis=:HG."))
+        "overlap_representation=$(repr(overlap_representation)) requires a GRIN " *
+        "fiber with mode_basis=:HG."))
     quadrature_order = if overlap_quadrature_order !== nothing
         Int(overlap_quadrature_order)
     elseif analytic_overlap
@@ -1488,6 +1489,10 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                          max_workspace_bytes=overlap_max_workspace_bytes,
                          precision=overlap_precision,
                          max_tensor_bytes=overlap_max_tensor_bytes)
+    elseif overlap_representation === :quadrature
+        NodalOverlap(_grin_hg_aligned_quadrature_cp(
+            fiber, labels, fields, x, y; quadrature_order);
+            description="GRIN Hermite-Gauss, order $quadrature_order")
     elseif analytic_overlap
         _grin_hg_aligned_quadrature_cp(
             fiber, labels, fields, x, y; quadrature_order)

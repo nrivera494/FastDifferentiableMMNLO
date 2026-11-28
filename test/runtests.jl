@@ -10,4 +10,5 @@ using PulsePropagation
     include("regression.jl")
     include("precision.jl")
     include("nodal.jl")
+    include("nodal_stream.jl")
 end
