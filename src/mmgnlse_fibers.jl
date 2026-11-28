@@ -619,6 +619,114 @@ function grin_hg_overlap_quadrature_cp(fiber::GRIN,
         zero_tensor=false)
 end
 
+"""
+Internal. Recognize a CP produced by `grin_hg_overlap_quadrature_cp`, allowing
+a sign per mode row (as returned by `compute_fiber_properties(...;
+overlap_representation=:analytic_quadrature_cp)`), and return its
+one-dimensional structure for the sum-factorized CPU kernel:
+
+- `hermite[n + 1, i]`: scaled Hermite value of order `n` at Gauss-Hermite node
+  `i` (the same table serves x and y);
+- `nx`, `ny`: 1-based orders of each mode (rows of `hermite`);
+- `sign`: per-mode sign of the factor row;
+- `column_norm[c]`: the norm that normalized column `c = (iy - 1)Q + ix`.
+
+The factor must equal `sign[m] H[nx, ix] H[ny, iy] / column_norm[c]` to
+`atol` in every entry; otherwise `nothing` is returned. The weights are not
+constrained. The caller checks that all four factors are equal.
+"""
+function _grin_hg_quadrature_structure(cp::MMGNLSECPDecomposition;
+                                       atol::Real=64eps(Float64))
+    cp.metadata.layout === :spatial || return nothing
+    cp_iszero(cp) && return nothing
+    rank = cp_rank(cp)
+    order = isqrt(rank)
+    order^2 == rank || return nothing
+    nmodes = cp.metadata.nmodes
+    size(cp.U[1]) == (nmodes, rank) || return nothing
+    all(isreal, cp.λ) && all(isreal, cp.U[1]) || return nothing
+    labels = _grin_hg_labels(nmodes)
+    maximum_order = Int(maximum(label.order for label in labels))
+    order >= 2 * maximum_order + 1 || return nothing
+    nx = Int[label.nx + 1 for label in labels]
+    ny = Int[label.ny + 1 for label in labels]
+    nodes, _ = _gauss_hermite_rule(order)
+    hermite = _scaled_hermite_values(maximum_order, nodes)
+    return _grin_hg_match_structure(cp.U[1], hermite, nx, ny, Float64(atol))
+end
+
+function _grin_hg_match_structure(factor::AbstractMatrix,
+                                  hermite::Matrix{Float64},
+                                  nx::Vector{Int}, ny::Vector{Int},
+                                  atol::Float64)
+    nmodes = length(nx)
+    order = size(hermite, 2)
+    rank = order^2
+    column = Vector{Float64}(undef, nmodes)
+    column_norm = Vector{Float64}(undef, rank)
+    correlation = zeros(Float64, nmodes)
+    floor_norm = sqrt(eps(Float64))
+    index = 0
+    @inbounds for iy in 1:order, ix in 1:order
+        index += 1
+        for mode in 1:nmodes
+            column[mode] = hermite[nx[mode], ix] * hermite[ny[mode], iy]
+        end
+        column_norm[index] = norm(column)
+        column_norm[index] > floor_norm || return nothing
+        for mode in 1:nmodes
+            correlation[mode] += real(factor[mode, index]) * column[mode]
+        end
+    end
+    all(!iszero, correlation) || return nothing
+    signs = sign.(correlation)
+    index = 0
+    @inbounds for iy in 1:order, ix in 1:order
+        index += 1
+        scale = column_norm[index]
+        for mode in 1:nmodes
+            expected = signs[mode] *
+                       (hermite[nx[mode], ix] * hermite[ny[mode], iy]) / scale
+            abs(real(factor[mode, index]) - expected) <= atol || return nothing
+        end
+    end
+    return (; hermite, nx, ny, sign=signs, column_norm, order)
+end
+
+# Signs that align the raw Hermite-Gauss products of
+# `grin_hg_overlap_quadrature_cp` with sampled modes normalized by
+# `_normalize_modes!` (whose largest sample is made positive).
+function _grin_hg_mode_signs(fiber::GRIN, labels, fields, x, y)
+    k0 = 2pi / fiber.lambda0
+    q = k0 * fiber.NA / fiber.core_radius
+    scale = sqrt(q)
+    signs = ones(Float64, length(labels))
+    for (mode, label) in enumerate(labels)
+        hx = [_hermite_polynomial(label.nx, scale * xx) * exp(-q * xx^2 / 2)
+              for xx in x]
+        hy = [_hermite_polynomial(label.ny, scale * yy) * exp(-q * yy^2 / 2)
+              for yy in y]
+        projection = dot(hy, view(fields, :, :, mode), hx)
+        signs[mode] = projection < 0 ? -1.0 : 1.0
+    end
+    return signs
+end
+
+# The analytic overlap of `grin_hg_overlap_quadrature_cp`, with factor rows
+# signed to match the sampled `fields` returned beside it.
+function _grin_hg_aligned_quadrature_cp(fiber::GRIN, labels, fields, x, y;
+                                        quadrature_order::Integer)
+    nmodes = length(labels)
+    cp = grin_hg_overlap_quadrature_cp(fiber, nmodes; quadrature_order)
+    signs = _grin_hg_mode_signs(fiber, labels, fields, x, y)
+    all(==(1), signs) && return cp
+    factor = cp.U[1] .* signs
+    return MMGNLSECPDecomposition(cp.λ, ntuple(_ -> copy(factor), 4);
+        layout=:spatial, nmodes, npolarizations=1,
+        relative_error=0.0, seed=0, iterations=0, converged=true,
+        zero_tensor=false)
+end
+
 function _gauss_legendre_rule(order::Integer, lower::Real, upper::Real)
     order >= 2 || throw(ArgumentError(
         "quadrature_order must be at least two."))
@@ -1272,9 +1380,18 @@ custom profiles use `:FD`. `polarization=:linear` records two independent
 linear x/y components while retaining the same scalar spatial modes and `S`.
 Set `overlap_representation=:quadrature_cp` to return an exact factorized
 Gauss--Legendre source on the sampled modes instead of allocating dense `S`;
-`overlap_quadrature_order` controls its one-dimensional order. This source can
-be passed directly to `cp_compress`, or use `cp_compress_mode_overlap` to add
-an authority-order convergence check before compression.
+`overlap_quadrature_order` controls its one-dimensional order (default 48).
+This source can be passed directly to `cp_compress`, or use
+`cp_compress_mode_overlap` to add an authority-order convergence check before
+compression.
+For a GRIN fiber with `mode_basis=:HG`, `overlap_representation=
+:analytic_quadrature_cp` instead returns the analytic Hermite-Gauss overlap of
+`grin_hg_overlap_quadrature_cp` (infinite-domain modes, no sampling or
+interpolation error) with its mode rows signed like the returned sampled
+modes. Here `overlap_quadrature_order` is the Gauss-Hermite order per axis;
+it defaults to `2g + 1` for maximum mode order `g`, the smallest exact order,
+and any larger order gives the same tensor. The CPU solver evaluates this CP
+with sum-factorized transforms.
 `overlap_max_workspace_bytes` bounds the pair-product buffer used during
 overlap construction (512 MiB by default), and `overlap_precision=Float32`
 halves dense overlap storage when that accuracy is sufficient.
@@ -1292,7 +1409,7 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                                   grid_size::Integer=129,
                                   grid_half_width=nothing,
                                   overlap_representation::Symbol=:dense,
-                                  overlap_quadrature_order::Integer=48,
+                                  overlap_quadrature_order::Union{Nothing,Integer}=nothing,
                                   overlap_chunk_points::Integer=4096,
                                   overlap_max_workspace_bytes::Union{Nothing,Integer}=512 * 1024^2,
                                   overlap_precision::Type{<:AbstractFloat}=Float64,
@@ -1302,11 +1419,23 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                                   arpack_ncv=nothing,
                                   tracking_padding::Integer=2)
     num_modes > 0 || throw(ArgumentError("num_modes must be positive."))
-    overlap_representation in (:dense, :quadrature_cp) ||
+    overlap_representation in (:dense, :quadrature_cp, :analytic_quadrature_cp) ||
         throw(ArgumentError(
-            "overlap_representation must be :dense or :quadrature_cp."))
+            "overlap_representation must be :dense, :quadrature_cp, or " *
+            ":analytic_quadrature_cp."))
     polarization_value = _normalize_polarization(polarization)
     basis = _normalize_mode_basis(fiber, mode_basis)
+    analytic_overlap = overlap_representation === :analytic_quadrature_cp
+    analytic_overlap && !(fiber isa GRIN && basis == :HG) && throw(ArgumentError(
+        "overlap_representation=:analytic_quadrature_cp requires a GRIN fiber " *
+        "with mode_basis=:HG."))
+    quadrature_order = if overlap_quadrature_order !== nothing
+        Int(overlap_quadrature_order)
+    elseif analytic_overlap
+        2 * maximum(label.order for label in _grin_hg_labels(num_modes)) + 1
+    else
+        48
+    end
     offsets, omega0 = _dispersion_offsets(
         fiber.lambda0, beta_order, dispersion_span, dispersion_samples)
     dispersion_fit_order >= beta_order || throw(ArgumentError(
@@ -1359,13 +1488,16 @@ function compute_fiber_properties(fiber::AbstractMMGNLSEFiber, material,
                          max_workspace_bytes=overlap_max_workspace_bytes,
                          precision=overlap_precision,
                          max_tensor_bytes=overlap_max_tensor_bytes)
+    elseif analytic_overlap
+        _grin_hg_aligned_quadrature_cp(
+            fiber, labels, fields, x, y; quadrature_order)
     else
         mode_overlap_quadrature_cp(
-            fields, x, y; quadrature_order=overlap_quadrature_order)
+            fields, x, y; quadrature_order)
     end
     overlap_settings = (
         representation=overlap_representation,
-        quadrature_order=Int(overlap_quadrature_order),
+        quadrature_order=quadrature_order,
         chunk_points=Int(overlap_chunk_points),
         max_workspace_bytes=overlap_max_workspace_bytes,
         precision=Symbol(nameof(overlap_precision)),

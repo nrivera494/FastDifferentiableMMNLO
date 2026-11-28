@@ -143,7 +143,9 @@ function _mmgnlse_scalar_cp_adjoint_workspace(
     raman,
 )
     nt, nm, _ = size(prototype)
-    forward_workspace = _mmgnlse_scalar_cp_workspace(cp, nt, nm)
+    # The VJP below reads the general kernel's projection buffers.
+    forward_workspace = _mmgnlse_scalar_cp_workspace(cp, nt, nm;
+                                                     kernel=:general)
     arrays = ntuple(_ -> similar(prototype), 7)
     interpolated, propagator, field_t, lambda_t,
         cubic_cotangent, vjp_t, spectral_scratch = arrays

@@ -650,19 +650,24 @@ mutable struct MMGNLSEScalarCPWorkspace{C,A}
     half_valid::Bool
 end
 
+# `kernel` selects the CPU evaluation of the scalar CP nonlinearity (see
+# src/mmgnlse_scalar_cp_kernels.jl): `:auto` picks the one-projection kernel
+# for an exactly tied real CP and the sum-factorized kernel for the analytic
+# GRIN Hermite-Gauss CP; `:general` keeps the CPFastRHSCache path, which other
+# code may read through `workspace.cp`.
 function _mmgnlse_scalar_cp_workspace(
-    cp::MMGNLSECPDecomposition, nt::Int, nm::Int,
+    cp::MMGNLSECPDecomposition, nt::Int, nm::Int;
+    kernel::Symbol=_mmgnlse_requested_scalar_cp_kernel(),
 )
-    legacy_cp = CPDecomposition(
-        λ=ComplexF64.(cp.λ),
-        U=ntuple(index -> ComplexF64.(cp.U[index]), 4))
-    cache = CPFastRHSCache(
-        legacy_cp, nt; T=Float64, flags=FFTW.MEASURE)
+    engine = _mmgnlse_scalar_cp_engine(cp, nt, nm, kernel)
     prototype = zeros(ComplexF64, nt, nm)
     arrays = ntuple(_ -> similar(prototype), 8)
     return MMGNLSEScalarCPWorkspace(
-        cache, arrays..., NaN, false)
+        engine, arrays..., NaN, false)
 end
+
+_mmgnlse_scalar_cp_kernel_kind(workspace::MMGNLSEScalarCPWorkspace) =
+    _mmgnlse_scalar_cp_engine_kind(workspace.cp)
 
 function _mmgnlse_scalar_cp_nonlinear!(
     out,
@@ -674,7 +679,11 @@ function _mmgnlse_scalar_cp_nonlinear!(
         fill!(out, zero(eltype(out)))
         return out
     end
-    cache = workspace.cp
+    return _mmgnlse_scalar_cp_kernel!(out, field_w, solver_cache, workspace.cp)
+end
+
+function _mmgnlse_scalar_cp_kernel!(out, field_w, solver_cache,
+                                    cache::CPFastRHSCache)
     cache.at .= field_w
     cache.fft_modes! * cache.at
     mul!(cache.b2, cache.at, cache.u2)
@@ -876,6 +885,16 @@ nonlinear right-hand side in `ComplexF32`. Set `adaptive=true` to use the
 embedded RK4IP error controller; in that case `dz` is the initial step and
 `reltol`, `abstol`, `dzmin`, and `dzmax` control accepted steps. Precision
 control and adaptive stepping do not apply to CPU, Tsit5, or adjoint paths.
+
+On the CPU, RK4IP with a spatial CP overlap, one polarization, and no loss
+or gain uses a dedicated CP kernel chosen from the tensor. An exactly tied
+real CP (`cp_is_symmetric`) is evaluated with one real projection, Kerr and
+Raman combined at the CP nodes (real-FFT Raman filter), and one real
+back-projection. The analytic GRIN Hermite-Gauss CP of
+`grin_hg_overlap_quadrature_cp` (or `compute_fiber_properties(...;
+overlap_representation=:analytic_quadrature_cp)`) additionally uses
+sum-factorized x/y transforms. Both agree with the general CP evaluation to
+rounding.
 
 Pass `bend=Macrobend(coupling, profile)` to add z-dependent linear bend
 coupling (Float64, fixed step). With `RK4IP()` the linear half step is

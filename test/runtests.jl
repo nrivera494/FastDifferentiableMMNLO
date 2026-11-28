@@ -4,4 +4,5 @@ using PulsePropagation
 @testset "PulsePropagation" begin
     include("checkpointed_adjoint.jl")
     include("macrobend.jl")
+    include("scalar_cp_kernels.jl")
 end
