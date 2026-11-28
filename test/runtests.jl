@@ -8,4 +8,5 @@ using PulsePropagation
     include("self_steepening.jl")
     include("stochastic_terminal.jl")
     include("raman_wigner_normalization.jl")
+    include("regression.jl")
 end
