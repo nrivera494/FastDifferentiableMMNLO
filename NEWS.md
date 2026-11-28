@@ -306,6 +306,17 @@ Every correction that changes numbers relative to v0 is listed under
   `apply_detection(ensemble, efficiency)` passes stored fields through a lossy
   detector with fresh vacuum.
 
+- **PDF manual with worked examples.** `docs/MANUAL.pdf` has two parts: the
+  reference (`docs/MANUAL.md`) and 16 worked examples (`docs/EXAMPLES.md`),
+  complete scripts that mirror the notebooks (squeezing by spectral
+  filtering, soliton jitter, OM4-type GRIN, birefringence, many-mode GRIN,
+  ensembles, CP compression) and other common tasks (pulse shaping by
+  gradient ascent, design gradients, amplifier noise figure, quadrature
+  squeezing, custom index profiles, bends, vector modes, launching a
+  free-space beam). `docs/run_examples.jl` runs every example, and
+  `docs/build_pdf.jl` rebuilds the PDF with LuaLaTeX from the two Markdown
+  files.
+
 ### Added (previously only on unpublished branches)
 
 - Macrobend coupling `Q(z, ω)` (`BendCoupling`, `Macrobend`, curvature
@@ -330,6 +341,22 @@ Every correction that changes numbers relative to v0 is listed under
   the percent level. `raman=BandLimited(AnisotropicRaman())` (new) uses the
   analytic spectrum at the grid frequencies instead, exact on any grid.
 
+- **Bent fibers do not use the v1 engine yet.** With `bend=Macrobend(...)`
+  and a dense overlap, `solve_mmgnlse` evaluates the nonlinear terms with the
+  v0 reference contractions on every step, bent or straight, instead of the
+  pair-channel GEMM kernel, so bends run at v0 speed (about 0.6 s per step
+  at 10 modes and Nt = 1,024 on a busy M5, against 5 ms for the straight
+  engine on an idle one). Scalar CP overlaps keep their fast kernel.
+
+- **High-order Taylor coefficients carry fit noise.** `compute_fiber_properties`
+  fits 13 dispersion samples with a 12th-order polynomial; roundoff leaves a
+  relative noise of about 1e-8 in β2, 1.5e-7 in β3, 7e-4 in β4 and 7e-3 in β5
+  (25 µm GRIN fiber at 1030 nm, measured by rebuilding the fiber at a radius
+  changed by 1e-13). This is negligible for propagation, but finite
+  differences of outputs with respect to fiber parameters at nanometre steps
+  pick it up; use `beta_order=3` for such checks. `beta_sensitivity` is
+  analytic and unaffected (also present in v0).
+
 ### Removed
 
 - **The older API generation.** This covers:
@@ -346,9 +373,9 @@ Every correction that changes numbers relative to v0 is listed under
   `ShotNoise`, `RamanLangevin` and `GainLangevin`; `VarianceObjective`;
   `fano_factor`; `QuadratureObservable`, `ProjectedEnergy` and
   `ProjectedPhotonNumber`; `gradient`/`optimize` and the Optim adapter.
-  - v1 replaces them with a multimode noise layer in the MMGNLSE interface
-    (loss, gain, Raman, detectors). Until it lands, `v1` has no
-    distributed-noise ensembles; v0's were single-mode only.
+  - v1 replaces them with the multimode noise layer of the MMGNLSE interface
+    (loss, gain and Raman reservoirs, detectors; see Added); v0's
+    distributed-noise ensembles were single-mode only.
   - `raman_langevin_spectrum` and the Raman noise samplers are kept.
 - **Tracked build outputs** (`output/`, `tmp/`) and the two manual PDFs,
   replaced by the shorter `docs/MANUAL.md`. The CP data-analysis notebook

@@ -15,8 +15,8 @@ thousands of modes on a CPU. This manual covers the public API by task.
 | distance `z`, length, wavelength, core radius | m | |
 | angular frequency `ω`, `Ω = ω − ω0` | rad/ps | `omega0 = 2π c/λ0`, `c = 2.99792458e-4` m/ps |
 | `β_k` (Taylor coefficients) | ps^k/m | derivatives `∂^kβ/∂ω^k`, not divided by `k!` |
-| field `A(t)` | √W | `|A|²` is power |
-| overlap `S` | m⁻² | modes normalized as `∫|f|² dA = 1` |
+| field `A(t)` | √W | `abs2.(A)` is the power |
+| overlap `S` | m⁻² | modes normalized to `∫ abs2(f) dA = 1` |
 | `n2` | m²/W | kept out of `S` |
 
 Fields have shape `(time, mode, polarization)`; the polarization axis exists
@@ -33,9 +33,9 @@ grid = TimeGrid(2^12, 10.0)                                   # Nt, window (ps)
 domain = MMGNLSEDomain(degrees_of_freedom(:time, :space), grid)
 fiber = GRIN(; lambda0=1030e-9, core_radius=25e-6, NA=0.2)
 props = compute_fiber_properties(fiber, Silica(), 10)         # modes, β, overlap
-parameters = MMGNLSEParameters(domain, props; length=1.0)     # β, S, n2, ω0, Raman
+parameters = MMGNLSEParameters(domain, props; length=0.5)     # β, S, n2, ω0, Raman
 A0 = gaussian_pulse(domain, 10; peak_power=2e5, fwhm=0.1)     # mode 1
-solution = solve_mmgnlse(A0, parameters, 1e-4; saveat=0.1)
+solution = solve_mmgnlse(A0, parameters, 2.5e-4; saveat=0.1)  # 2,000 RK4IP steps
 spectrum = get_spectral_field(solution)                       # final plane
 ```
 
@@ -97,8 +97,8 @@ dβ/d(core radius, NA, wavelength) by implicit differentiation, and
 
 `overlap_representation=:auto` (default) keeps the overlap exact and picks
 the faster form: dense `S` for up to 10 GRIN, 16 step-index or 20
-custom-profile modes (a dense step costs about 5 ms at 10 modes and grows as
-`M⁴`), a quadrature beyond, and never a dense tensor larger than
+custom-profile modes (a dense step costs about 5 ms at 10 modes and Nt = 1,024,
+growing as `M⁴`), a quadrature beyond, and never a dense tensor larger than
 `overlap_max_tensor_bytes` (default half the memory). Nodal overlaps evaluate
 Kerr and Raman locally at the nodes; for GRIN in the Hermite–Gauss or LP basis
 they stream over time blocks with threads (`NodalOverlap` is built from a CP
@@ -111,7 +111,7 @@ references for small systems.
 ## 5. Parameters and pulses
 
 ```julia
-MMGNLSEParameters(domain, props; length, alpha=0, gain=0)      # from compute_fiber_properties
+MMGNLSEParameters(domain, props; length, alpha=0, gain=0)      # props: fiber properties
 MMGNLSEParameters(domain; length, beta, S, n2, omega0,
                   raman=NoRaman(), alpha=0, gain=0, self_steepening=true)
 ```
@@ -121,10 +121,12 @@ MMGNLSEParameters(domain; length, beta, S, n2, omega0,
   `SampledBeta`.
 - `raman`: `NoRaman()`, `AgarwalRaman()` (one response) or
   `AnisotropicRaman()` (isotropic `h_a` and anisotropic `h_b`; the default of
-  `Silica()`). The kernels are time samples, biased when dt ≳ 5 fs;
+  `Silica()`); `Silica(raman=AgarwalRaman())` changes the material default. The kernels are time samples, biased when dt ≳ 5 fs;
   `BandLimited(AnisotropicRaman())` uses the analytic spectrum instead.
 - `alpha`, `gain`: power loss and gain in 1/m, scalars or arrays broadcast to
   `(frequency, mode, polarization, z-samples)`.
+- `self_steepening=false` drops the shock term; `S` may be a number (`1/Aeff`
+  for one mode), a dense array, or any overlap representation.
 - Pulses: `gaussian_pulse(domain, nmodes; peak_power, fwhm, mode=1,
   coefficients, npolarizations, time_offset, omega_offset)`.
 
@@ -139,11 +141,18 @@ solution = solve_mmgnlse(A0, parameters, dz;
 ```
 
 Accessors: `get_temporal_field`, `get_spectral_field(solution; z, units)`,
-`get_spatial_field`, `photon_spectrum`, `photon_number`, `modal_energy`,
-`time_axis`, `frequency_axis`, `wavelength_axis`. Observables
+`get_spatial_field`, `get_spectrally_summed_spatial_intensity`,
+`photon_spectrum`, `photon_number`, `modal_energy` (nJ per mode and
+polarization), `time_axis`, `frequency_axis`, `wavelength_axis(grid, ω0)`.
+`z` is `:final` (default), `:initial`, `:all` (a trailing z axis) or a saved
+position; `solution.z` lists the saved positions. Observables
 (`SpectralPhotonNumber`, `FilterEnergy`, `BinEnergy`, `TemporalMoment`,
 `SpectralMoment`, `RatioObservable`, `HomodyneQuadrature`) give `value(obs,
-solution)` and the adjoint seed `terminal_condition(obs, solution)`.
+solution; z)` and the adjoint seed `terminal_condition(obs, solution)`.
+`save_mmgnlse_solution(path, solution)` and `load_mmgnlse_solution(path)`
+store a solution as JLD2 data with a checksummed TOML sidecar;
+`save_fiber_properties` and `load_fiber_properties` do the same for mode
+solves.
 Bends: `solve_mmgnlse(...; bend=Macrobend(coupling, curvature_profile))`.
 The full-field (3+1D) solvers run on CUDA only.
 
@@ -153,7 +162,7 @@ The full-field (3+1D) solvers run on CUDA only.
 adjoint = solve_adjoint(terminal_condition(obs, solution), parameters, dz;
                         forward_solution=solution, parameter_gradients=true)
 grad_input = get_spectral_field(adjoint; z=:initial)   # dJ/dconj(Aω(0))
-g = get_parameter_gradients(adjoint)                   # g.beta, g.beta_operator, g.alpha, g.gain, g.n2
+g = get_parameter_gradients(adjoint)   # g.beta, g.beta_operator, g.alpha, g.gain, g.n2
 ```
 
 The default `adjoint_mode=:discrete_rk4ip` is the exact adjoint of the RK4IP
@@ -164,9 +173,12 @@ Design gradients chain the parameter gradients with the dispersion
 sensitivity of the fiber:
 ```julia
 dbeta = beta_sensitivity(fiber, Silica(), M; parameter=:core_radius)
-dJ_da = sum(g.beta .* dbeta) - parameters.n2 * g.n2 / fiber.core_radius   # GRIN: S ∝ k0 NA/a
-``` `adjoint_mode=:continuous` integrates the
-continuous adjoint instead, and `get_autodiff_adjoint` is a Zygote reference.
+# GRIN: the overlap scales as k0 NA / a, which enters through the n2 gradient
+dJ_da = sum(g.beta .* dbeta) - parameters.n2 * g.n2 / fiber.core_radius
+```
+`adjoint_mode=:continuous` integrates the continuous adjoint instead, and
+`get_autodiff_adjoint` is a Zygote reference (example 9 in Part II checks the
+design gradient against finite differences).
 
 ## 8. Quantum noise
 
@@ -187,7 +199,8 @@ ensemble = solve_mmgnlse_stochastic(A0, parameters, dz, ntraj;
     observables=(obs1, obs2))
 ```
 Trajectories run in parallel threads with independent random streams, so
-results do not depend on the thread count. Reservoir noise is injected
+results do not depend on the thread count. The v0 keyword `noise=F` keeps
+only input noise with Fano factor `F`. Reservoir noise is injected
 trapezoidally (half of each step's noise at each end; second order in `dz`).
 
 **Linearized covariance** (bright fields):
@@ -218,12 +231,17 @@ vacuum variance 1/4 for a unit-norm local oscillator.
   an M5 MacBook Pro in Float32). Its adjoint streams the same way, at about
   twice the cost of a forward step.
 - Dense overlaps (up to 10–20 modes) are evaluated as matrix products over
-  mode pairs (about 5 ms per step at 10 modes).
+  mode pairs (about 5 ms per step at 10 modes and Nt = 1,024).
 
 ## 10. Examples and tests
 
-The notebooks in `example_notebooks/` use their own environment and a size
-switch, `PP_NOTEBOOK_SIZE = smoke | demo | full`; `run_notebooks.jl` runs them
-all and reports times. Tests: `julia -t 4 --project=test test/runtests.jl`
-(about 7 minutes); regression references are regenerated with
-`julia --project=test test/regression/generate.jl` after intended changes.
+The worked examples (`docs/EXAMPLES.md`, Part II of the PDF manual) are
+complete scripts. `julia -t auto --project=test docs/run_examples.jl` runs
+them and the quick start, each in a fresh module (pass section numbers or
+title words to run a subset); `julia docs/build_pdf.jl` rebuilds
+`docs/MANUAL.pdf` with LuaLaTeX. The notebooks in `example_notebooks/` use
+their own environment and a size switch, `PP_NOTEBOOK_SIZE = smoke | demo |
+full`; `run_notebooks.jl` runs them all and reports times. Tests: `julia -t 4
+--project=test test/runtests.jl` (about 10 minutes); regression references
+are regenerated with `julia --project=test test/regression/generate.jl` after
+intended changes.
