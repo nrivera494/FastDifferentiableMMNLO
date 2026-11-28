@@ -263,6 +263,11 @@ Every correction that changes numbers relative to v0 is listed under
   instead of an `M⁴` loop over time slices: 0.4, 1.7 and 5.3 ms per RK4IP step
   at 3, 6 and 10 modes against 2.2, 35 and 280 ms before (Nt = 1024). It
   matches the reference contraction to 1e-12 (VJP 1e-11).
+- **`MMGNLSECPDecomposition(nodal)` and `cp_compress(nodal)`**: the exact
+  tied CP of a `NodalOverlap` (weights and node values), for CP-only backends
+  such as the CUDA kernels, and its compression. Code that called
+  `cp_compress(props.S)` on many-mode GRIN properties keeps working now that
+  `props.S` is a quadrature.
 - **`cp_compress_tied(S, rank; schedule, target_error)`**: supported staged
   tied-CP fit (learning-rate restarts warm-started from the previous stage),
   which passes the single-rate plateau; reports the achieved error.

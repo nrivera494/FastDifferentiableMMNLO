@@ -404,3 +404,27 @@ _mmgnlse_vjp_instantaneous(field, cotangent, overlap::NodalOverlap) =
     _nodal_time_cubic_vjp(field, cotangent, overlap, _nodal_no_raman(field), 0)
 _mmgnlse_vjp_delayed(field, cotangent, overlap::NodalOverlap, raman) =
     _nodal_time_cubic_vjp(field, cotangent, overlap, raman, 1)
+
+"""
+    MMGNLSECPDecomposition(overlap::NodalOverlap)
+
+The exact tied CP of a nodal overlap: the node weights as `λ` and the node
+values as the four shared factors (`relative_error = 0`). Use it with backends
+that take CP overlaps, or compress it further with `cp_compress`.
+"""
+function MMGNLSECPDecomposition(overlap::NodalOverlap)
+    V = Matrix{Float64}(nodal_values(overlap))
+    w = Vector{Float64}(overlap.weights)
+    return MMGNLSECPDecomposition(w, ntuple(_ -> V, 4); layout=:spatial,
+        nmodes=num_spatial_modes(overlap), npolarizations=1, relative_error=0.0,
+        converged=true, zero_tensor=isempty(w))
+end
+
+"""
+    cp_compress(overlap::NodalOverlap; kwargs...)
+
+Compress the exact tied CP of a nodal overlap (rank = node count) to a lower
+rank with the same keywords as `cp_compress` for CP sources.
+"""
+cp_compress(overlap::NodalOverlap; kwargs...) =
+    cp_compress(MMGNLSECPDecomposition(overlap); kwargs...)

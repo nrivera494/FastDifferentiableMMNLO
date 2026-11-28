@@ -11,6 +11,12 @@ using LinearAlgebra
     @test forced.S isa SpatialOverlap
     # Exact GH quadrature vs dense sampled modes: equal to the grid sampling error.
     @test nodal_overlap_tensor(large.S) ≈ forced.S.values rtol=1e-6
+    # The exact tied CP of a nodal overlap, for CP-only backends and compression.
+    exact_cp = MMGNLSECPDecomposition(large.S)
+    @test cp_rank(exact_cp) == PulsePropagation.nodal_count(large.S)
+    @test cp_reconstruct_mmgnlse(exact_cp) ≈ nodal_overlap_tensor(large.S) rtol=1e-12
+    compressed = cp_compress(large.S; error=1e-2, max_rank=200)
+    @test compressed.relative_error <= 1e-2
     small = compute_fiber_properties(grin, Silica(), 10; overlap_representation=:dense)
     step = StepIndex(; lambda0=1550e-9, core_radius=25e-6, NA=0.14)     # V ≈ 14
     @test compute_fiber_properties(step, Silica(), 6).S isa SpatialOverlap
