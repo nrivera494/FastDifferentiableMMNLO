@@ -1654,76 +1654,72 @@ function cp_compress_symmetric_experimental(
         metadata, checksum, seed)
 end
 
-if isdefined(@__MODULE__, :SpatialOverlap)
-    @eval begin
-        _coerce_overlap(overlap::MMGNLSECPDecomposition;
-                        copy_values::Bool=true) = overlap
-        num_spatial_modes(overlap::MMGNLSECPDecomposition) = overlap.metadata.nmodes
-        has_component_overlap(overlap::MMGNLSECPDecomposition) =
-            overlap.metadata.layout == :component
+_coerce_overlap(overlap::MMGNLSECPDecomposition;
+                copy_values::Bool=true) = overlap
+num_spatial_modes(overlap::MMGNLSECPDecomposition) = overlap.metadata.nmodes
+has_component_overlap(overlap::MMGNLSECPDecomposition) =
+    overlap.metadata.layout == :component
 
-        function cp_compress(overlap::SpatialOverlap; kwargs...)
-            return cp_compress(overlap.values; layout=:spatial,
-                               nmodes=num_spatial_modes(overlap), kwargs...)
-        end
+function cp_compress(overlap::SpatialOverlap; kwargs...)
+    return cp_compress(overlap.values; layout=:spatial,
+                       nmodes=num_spatial_modes(overlap), kwargs...)
+end
 
-        function cp_compress(overlap::ComponentOverlap; kwargs...)
-            flattened = flatten_component_tensor(overlap.values)
-            return cp_compress(flattened; layout=:component,
-                               nmodes=num_spatial_modes(overlap),
-                               npolarizations=2, kwargs...)
-        end
+function cp_compress(overlap::ComponentOverlap; kwargs...)
+    flattened = flatten_component_tensor(overlap.values)
+    return cp_compress(flattened; layout=:component,
+                       nmodes=num_spatial_modes(overlap),
+                       npolarizations=2, kwargs...)
+end
 
-        function cp_compression_plan(overlap::SpatialOverlap,
-                                     requested_rank::Integer; kwargs...)
-            return cp_compression_plan(
-                overlap.values, requested_rank; kwargs...)
-        end
+function cp_compression_plan(overlap::SpatialOverlap,
+                             requested_rank::Integer; kwargs...)
+    return cp_compression_plan(
+        overlap.values, requested_rank; kwargs...)
+end
 
-        function cp_compression_plan(overlap::ComponentOverlap,
-                                     requested_rank::Integer; kwargs...)
-            flattened = flatten_component_tensor(overlap.values)
-            return cp_compression_plan(flattened, requested_rank; kwargs...)
-        end
+function cp_compression_plan(overlap::ComponentOverlap,
+                             requested_rank::Integer; kwargs...)
+    flattened = flatten_component_tensor(overlap.values)
+    return cp_compression_plan(flattened, requested_rank; kwargs...)
+end
 
-        function cp_compress_bounded(overlap::SpatialOverlap; kwargs...)
-            return cp_compress_bounded(
-                overlap.values;
-                layout=:spatial,
-                nmodes=num_spatial_modes(overlap),
-                kwargs...)
-        end
+function cp_compress_bounded(overlap::SpatialOverlap; kwargs...)
+    return cp_compress_bounded(
+        overlap.values;
+        layout=:spatial,
+        nmodes=num_spatial_modes(overlap),
+        kwargs...)
+end
 
-        function cp_compress_bounded(overlap::ComponentOverlap; kwargs...)
-            flattened = flatten_component_tensor(overlap.values)
-            return cp_compress_bounded(
-                flattened;
-                layout=:component,
-                nmodes=num_spatial_modes(overlap),
-                npolarizations=2,
-                kwargs...)
-        end
+function cp_compress_bounded(overlap::ComponentOverlap; kwargs...)
+    flattened = flatten_component_tensor(overlap.values)
+    return cp_compress_bounded(
+        flattened;
+        layout=:component,
+        nmodes=num_spatial_modes(overlap),
+        npolarizations=2,
+        kwargs...)
+end
 
-        function cp_compress_symmetric_experimental(
-            overlap::SpatialOverlap, rank::Integer; kwargs...)
-            return cp_compress_symmetric_experimental(
-                overlap.values, rank;
-                layout=:spatial,
-                nmodes=num_spatial_modes(overlap),
-                kwargs...)
-        end
+function cp_compress_symmetric_experimental(
+    overlap::SpatialOverlap, rank::Integer; kwargs...)
+    return cp_compress_symmetric_experimental(
+        overlap.values, rank;
+        layout=:spatial,
+        nmodes=num_spatial_modes(overlap),
+        kwargs...)
+end
 
-        function cp_compress_symmetric_experimental(
-            overlap::ComponentOverlap, rank::Integer; kwargs...)
-            flattened = flatten_component_tensor(overlap.values)
-            return cp_compress_symmetric_experimental(
-                flattened, rank;
-                layout=:component,
-                nmodes=num_spatial_modes(overlap),
-                npolarizations=2,
-                kwargs...)
-        end
-    end
+function cp_compress_symmetric_experimental(
+    overlap::ComponentOverlap, rank::Integer; kwargs...)
+    flattened = flatten_component_tensor(overlap.values)
+    return cp_compress_symmetric_experimental(
+        flattened, rank;
+        layout=:component,
+        nmodes=num_spatial_modes(overlap),
+        npolarizations=2,
+        kwargs...)
 end
 
 """

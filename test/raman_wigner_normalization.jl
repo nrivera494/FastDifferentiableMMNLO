@@ -62,7 +62,6 @@
     @test zero_temperature[1] == 0.0
     @test zero_temperature[2] ≈ prefactor * abs(imag(hR[2])) rtol=1e-14
 
-    @test RamanLangevin().ordering === :wigner
-    @test RamanLangevin(ordering=:legacy).ordering === :legacy
-    @test_throws ErrorException RamanLangevin(ordering=:unsupported)
+    @test_throws ErrorException PulsePropagation.raman_langevin_spectrum(
+        nt, dt, f0, hRω, gamma_eff; ordering=:unsupported)
 end

@@ -8,11 +8,17 @@ solutions are rejected. Checkpointed replay uses Float64, and rejects a
 mixed-precision forward solution. This restriction does not change the
 existing mixed-precision forward or continuous-adjoint pathways.
 
-Run the CPU suite with:
+Run the CPU suite in the test environment (`test/Project.toml` points at the
+package through `[sources]`; instantiate it once):
 
 ```sh
-julia --project=. test/runtests.jl
+julia --project=test -e 'using Pkg; Pkg.instantiate()'
+julia --project=test test/runtests.jl
 ```
+
+`test/regression.jl` compares 36 small cases with the stored outputs in
+`test/regression/`; regenerate them with `test/regression/generate.jl` only
+when a change is meant to alter results, and say why in `NEWS.md`.
 
 In an environment with this package and a functional CUDA installation, run:
 

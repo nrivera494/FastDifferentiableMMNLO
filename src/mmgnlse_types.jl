@@ -381,9 +381,7 @@ function raman_response(response::AnisotropicRaman, t::AbstractVector{<:Real})
     return (ha=ha, hb=hb)
 end
 
-if !isdefined(@__MODULE__, :AbstractMaterial)
-    @eval abstract type AbstractMaterial end
-end
+abstract type AbstractMaterial end
 
 """
     Silica(; n2=2.3e-20, raman=AnisotropicRaman())

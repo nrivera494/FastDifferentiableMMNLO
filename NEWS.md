@@ -61,8 +61,41 @@ Every correction that changes numbers relative to v0 is listed under
 - Stochastic ensembles that store only the input and final planes
   (`terminal_only=true`).
 
-### Dependencies
+### Removed
 
-- Removed PyPlot, LsqFit and NPZ, which no package code used. The examples will
-  get their own environment.
+- **The older API generation.** This covers:
+  - `PulseState`, `PropagationModel`, `RK4IPSolver`, `PulsePropagationProblem`
+    and `solve(problem)`;
+  - the `backend/` propagation stack, and the legacy `gaussian_pulse(grid; …)`
+    and `sech_pulse`;
+  - the CPU and CUDA kernels built on the old `Fiber`/`Simulation` types.
+
+  The MMGNLSE interface (`compute_fiber_properties`, `MMGNLSEParameters`,
+  `solve_mmgnlse`, `solve_adjoint`, …) did not depend on it. Use `v0.1.0` for
+  the old interface.
+- **The old generation's noise and analysis tools:** `stochastic_solve` with
+  `ShotNoise`, `RamanLangevin` and `GainLangevin`; `VarianceObjective`;
+  `fano_factor`; `QuadratureObservable`, `ProjectedEnergy` and
+  `ProjectedPhotonNumber`; `gradient`/`optimize` and the Optim adapter.
+  - v1 replaces them with a multimode noise layer in the MMGNLSE interface
+    (loss, gain, Raman, detectors). Until it lands, `v1` has no
+    distributed-noise ensembles; v0's were single-mode only.
+  - `raman_langevin_spectrum` and the Raman noise samplers are kept.
+- **Tracked build outputs** (`output/`, `tmp/`) and the two manual PDFs. A new,
+  shorter manual will replace them. The CP data-analysis notebook moved to
+  `example_notebooks/figure_analysis/`.
+
+### Packaging
+
+- Precompilation is enabled again; it had been disabled because of method
+  overwrites in the removed layer. Loading the package takes 1.9 s instead of
+  5–6 s.
+- Removed dependencies:
+  - PyPlot, LsqFit and NPZ were never used.
+  - Optim and DelimitedFiles were only used by the removed layer.
+  - ForwardDiff is now a test-only dependency.
+
+  The examples will get their own environment.
 - Every dependency now has a `[compat]` bound; Julia 1.12 is required.
+- `src/` plus `ext/` went from 27,082 to 20,391 lines; at `v0.1.0` it was
+  24,918, without the bend code and scalar kernels.

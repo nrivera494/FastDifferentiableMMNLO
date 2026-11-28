@@ -1,5 +1,3 @@
-__precompile__(false)
-
 module PulsePropagation
 
 using FFTW
@@ -7,31 +5,14 @@ using LinearAlgebra
 using Random
 using Statistics
 using Zygote
-using DelimitedFiles
 using DifferentialEquations
 using ChainRulesCore
-using ForwardDiff
 
-import Optim
-
-include("backend/types.jl")
-include("backend/fft_utils.jl")
-include("backend/linear_gain.jl")
-include("backend/dispersion.jl")
-include("backend/srsk.jl")
-include("backend/raman.jl")
-include("backend/nonlinear.jl")
-include("backend/compressed.jl")
-include("backend/cp_rhs_cached.jl")
-include("backend/rk4ip.jl")
-include("backend/propagate.jl")
-include("backend/adjoint.jl")
-include("backend/ad_propagate.jl")
-include("backend/stochastic.jl")
-include("backend/cuda_api.jl")
+include("fft_utils.jl")
+include("cp_primitives.jl")
+include("cuda_hooks.jl")
+include("noise.jl")
 include("grids.jl")
-include("states.jl")
-include("systems.jl")
 include("mmgnlse_types.jl")
 include("mmgnlse_cp.jl")
 include("mmgnlse_fibers.jl")
@@ -44,17 +25,9 @@ include("mmgnlse_vjp.jl")
 include("mmgnlse_adjoint_stochastic.jl")
 include("mmgnlse_solution_cache.jl")
 include("pulses.jl")
-include("models.jl")
-include("solvers.jl")
-include("trajectories.jl")
-include("observables.jl")
+include("observable_types.jl")
 include("mmgnlse_observables.jl")
 include("mmgnlse_autodiff.jl")
-include("gradients.jl")
-include("variance_objectives.jl")
-include("optimization.jl")
-include("backend_bridge.jl")
-include("stochastic.jl")
 
 export TimeGrid,
        DegreesOfFreedom,
@@ -121,17 +94,6 @@ export TimeGrid,
        MMGNLSESolution,
        MMGNLSEAdjointSolution,
        MMGNLSEStochasticSolution,
-       ShotNoise,
-       RamanLangevin,
-       GainLangevin,
-       StochasticEnsemble,
-       StochasticTrajectory,
-       stochastic_ensemble,
-       stochastic_solve,
-       solve_stochastic,
-       stochastic_values,
-       stochastic_raman_added_variance,
-       fano_factor,
        solve_mmgnlse,
        elasto_optic_bend_factor,
        bend_dipole_matrices,
@@ -179,7 +141,6 @@ export TimeGrid,
        FilterEnergy,
        BinEnergy,
        RatioObservable,
-       QuadratureObservable,
        TemporalMoment,
        SpectralMoment,
        TemporalCentroid,

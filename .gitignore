@@ -2,3 +2,4 @@
 Manifest.toml.bak
 *.jl.cov
 *.jl.mem
+test/Manifest.toml
