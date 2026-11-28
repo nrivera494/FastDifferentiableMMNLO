@@ -224,6 +224,8 @@ end
 
 function _vfd_permittivity(fiber::StepIndex, material, wavelength, grid::VectorFDGrid;
                            smoothing::Symbol=:tensor)
+    smoothing in (:tensor, :isotropic, :staircase) || throw(ArgumentError(
+        "smoothing must be :tensor, :isotropic or :staircase."))
     n_core = _material_index_checked(material, wavelength)
     n_clad = _cladding_index(material, wavelength, fiber.NA)
     eps1, eps2 = n_core^2, n_clad^2
@@ -249,15 +251,15 @@ function _vfd_permittivity(fiber::StepIndex, material, wavelength, grid::VectorF
             continue
         end
         if smoothing === :tensor
+            # interface normal: radial direction at the cell centre (independent
+            # of R, so the averaged tensor is as smooth in R as f)
             r = hypot(xc, yc)
             nxn, nyn = r > 0 ? (xc / r, yc / r) : (1.0, 0.0)
             exx[iy, ix], exy[iy, ix], eyy[iy, ix], ezz[iy, ix] =
                 _vfd_kfj_tensor(f, eps1, eps2, nxn, nyn)
-        elseif smoothing === :isotropic
+        else
             value = f * eps1 + (1 - f) * eps2
             exx[iy, ix] = eyy[iy, ix] = ezz[iy, ix] = value
-        else
-            throw(ArgumentError("smoothing must be :tensor, :isotropic or :staircase."))
         end
     end
     return _VFDPermittivity(exx, exy, eyy, ezz, n_core, n_clad)
@@ -557,7 +559,7 @@ end
 # Add missing partners of symmetry-degenerate pairs (E irreps of C4v) that a
 # single-vector Krylov run may miss, using the exact 90° rotation of the grid.
 function _vfd_complete_partners(eta, R, A, grid, tol)
-    _vfd_is_symmetric_square(grid) || return 0
+    _vfd_is_symmetric_square(grid) || return 0, eta, R
     m = length(grid.x) - 1
     added = 0
     groups = _vfd_groups(eta, tol)
@@ -654,8 +656,9 @@ end
 
 """
 Reconstruct (E, H) at the cell centres from a real node vector `r`
-(`[Hx; Hy]` at interior nodes), `beta` and `k0` in µm⁻¹. Returns arrays
-`(ny, nx, 3)` in SI units for H in arbitrary (common) units.
+(`[Hx; Hy]` at interior nodes), `beta` in µm⁻¹ and the wavelength in metres.
+Returns `(ny, nx, 3)` arrays; H keeps the (arbitrary) scale of `r` and E is in
+the matching SI units (V/m for H in A/m).
 """
 function _vfd_fields(grid::VectorFDGrid, perm::_VFDPermittivity, r::AbstractVector{<:Real},
                      beta, wavelength; hz_correction::Bool=true)

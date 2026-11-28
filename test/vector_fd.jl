@@ -56,11 +56,37 @@ _vfd_maxerr(err) = maximum(abs, values(err))
         end
     end
 
-    # (a) weakly guiding: a = 4.5 µm, NA = 0.14. At 1.55 µm (V = 2.55) LP11 is
-    # within 6% of cutoff (w ≈ 0.48) and needs a ≥ 60 µm domain on a uniform
-    # grid, so the comparison uses 1.2 µm (V = 3.30, w ≈ 2), where a 16 µm
-    # half width leaves the truncation error far below the grid error.
-    @testset "weakly guiding step index vs exact" begin
+    # (a) weakly guiding: a = 4.5 µm, NA = 0.14 at 1.55 µm (V = 2.55). LP11 is
+    # within 6% of its cutoff (w ≈ 0.48), so the zero-field boundary must sit
+    # far out: a 40 µm half width keeps its effect near 1e-7.
+    @testset "weakly guiding step index at 1.55 µm vs exact" begin
+        λ = 1.55e-6
+        fiber = StepIndex(lambda0=λ, core_radius=4.5e-6, NA=0.14)
+        ex = _vfd_exact_lp11(fiber, λ)
+        # exact ordering for this V: TE01 > TM01 > HE21 (splittings ~2e-6, 6e-6)
+        @test ex.TE01 > ex.TM01 > ex.HE21
+        errors = []
+        for N in (160, 320)
+            modes = solve_vector_modes(fiber, Silica(), λ; nmodes=6, grid_size=N, half_width=40e-6)
+            fd = _vfd_lp11_identify(modes)
+            push!(errors, _vfd_errors(fd, ex))
+            @test maximum(abs, real.(diag(modes.gram)) .- 1) < 1e-10
+            @test maximum(abs, modes.gram - I) < 1e-8
+            if N == 320
+                @test _vfd_maxerr(errors[end]) < 1e-5
+                @test fd.TE01 > fd.TM01 > maximum(fd.HE21_members)
+                @test isapprox(fd.TM01 - fd.HE21, ex.TM01 - ex.HE21; rtol=0.05)
+                @test isapprox(fd.TE01 - fd.TM01, ex.TE01 - ex.TM01; rtol=0.25)
+            end
+        end
+        for family in (:HE11, :TE01, :TM01, :HE21)
+            ratio = abs(errors[1][family]) / abs(errors[2][family])
+            @test 3.0 < ratio < 5.0
+        end
+    end
+
+    # The same fiber at 1.2 µm (V = 3.30, LP11 w ≈ 2) fits a 16 µm half width.
+    @testset "weakly guiding step index at 1.2 µm vs exact" begin
         λ = 1.2e-6
         fiber = StepIndex(lambda0=λ, core_radius=4.5e-6, NA=0.14)
         ex = _vfd_exact_lp11(fiber, λ)
