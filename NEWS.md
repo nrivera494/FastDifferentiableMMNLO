@@ -267,7 +267,8 @@ Every correction that changes numbers relative to v0 is listed under
   tied CP of a `NodalOverlap` (weights and node values), for CP-only backends
   such as the CUDA kernels, and its compression. Code that called
   `cp_compress(props.S)` on many-mode GRIN properties keeps working now that
-  `props.S` is a quadrature.
+  `props.S` is a quadrature. CUDA backends reject nodal and vector overlaps
+  with a message naming this conversion (they take dense or CP overlaps).
 - **`cp_compress_tied(S, rank; schedule, target_error)`**: supported staged
   tied-CP fit (learning-rate restarts warm-started from the previous stage),
   which passes the single-rate plateau; reports the achieved error.

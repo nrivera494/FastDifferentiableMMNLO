@@ -174,6 +174,15 @@ end
 
 function _mmgnlse_validate_solver_backend(backend, parameters)
     selected = _mmgnlse_validate_backend(backend)
+    if selected !== :cpu
+        parameters.S isa VectorNodalOverlap && throw(ArgumentError(
+            "Vector modes (VectorNodalOverlap) run on the CPU backend only."))
+        parameters.S isa NodalOverlap && throw(ArgumentError(
+            "The CUDA backends take dense or CP overlaps. Use the exact tied CP of " *
+            "this NodalOverlap, S = MMGNLSECPDecomposition(S) (or cp_compress(S; " *
+            "error=...)), or build the fiber with overlap_representation=:dense or " *
+            ":analytic_quadrature_cp."))
+    end
     if selected === :cuda_cp_optimized &&
        !(parameters.S isa MMGNLSECPDecomposition)
         throw(ArgumentError(
