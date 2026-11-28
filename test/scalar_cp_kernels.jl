@@ -156,10 +156,8 @@ end
             end
             fast = solve_mmgnlse(field, parameters, 1e-4)
             @test length(fast.cache.integration_z) == 101
-            @test _SK._mmgnlse_scalar_cp_kernel_kind(
-                reference.cache.workspace) === :general
-            @test _SK._mmgnlse_scalar_cp_kernel_kind(
-                fast.cache.workspace) === expected
+            @test reference.cache.evaluator === :scalar_cp_general
+            @test fast.cache.evaluator === Symbol(:scalar_cp_, expected)
             @test fast.z == reference.z
             @test _sk_relerr(fast.fields, reference.fields) < 1e-10
             linear = solve_mmgnlse(field, _sk_parameters(S, nt; raman, beta,
@@ -269,6 +267,6 @@ end
         zero_bend = solve_mmgnlse(field, parameters, 1e-4; saveat=0.002,
             bend=Macrobend(coupling, PiecewiseCurvature(
                 [0.0, 0.004], [0.0], [0.0])))
-        @test zero_bend.fields == straight.fields
+        @test isapprox(zero_bend.fields, straight.fields; rtol=1e-12)
     end
 end

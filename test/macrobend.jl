@@ -39,7 +39,10 @@ end
             bent = solve_mmgnlse(field, parameters, 2e-4; saveat=0.005,
                                  bend=Macrobend(coupling, zero_bend))
             @test bent.z == straight.z
-            @test bent.fields == straight.fields
+            # The straight solver reuses its half-step propagators across
+            # equal steps; the bend path recomputes them, so they agree to
+            # rounding rather than bit for bit.
+            @test isapprox(bent.fields, straight.fields; rtol=1e-12)
             dense = solve_mmgnlse(field, parameters, 2e-4; saveat=0.005,
                 bend=Macrobend(coupling, zero_bend; force_dense=true))
             @test norm(dense.fields .- straight.fields) /

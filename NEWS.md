@@ -63,6 +63,14 @@ Every correction that changes numbers relative to v0 is listed under
     adjoint, bends, and the dedicated scalar CP kernels. Float32 CP runs use
     the general CP path until the fast kernels become precision-generic.
 
+- **One in-place RK4IP engine** for the forward solve and the discrete
+  adjoint. Each step reuses preallocated stage buffers and cached half-step
+  propagators.
+  - The dedicated scalar CP kernels (tied symmetric, separable HG) now also
+    apply with loss and gain; they used to fall back to the general path.
+  - The discrete adjoint now replays the forward map with the same kernels
+    as the forward solve.
+
 ### Added (previously only on unpublished branches)
 
 - Macrobend coupling `Q(z, ω)` (`BendCoupling`, `Macrobend`, curvature

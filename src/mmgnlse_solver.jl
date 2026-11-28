@@ -806,72 +806,33 @@ function _mmgnlse_use_scalar_cp_fast_path(parameters, initial_field)
            all(iszero, parameters.gain)
 end
 
-function _mmgnlse_solve_rk4ip_scalar_cp(
-    initial_field, parameters, dz, saveat, cache,
-)
-    targets, save_every_step =
-        _mmgnlse_save_targets(parameters.length, saveat)
-    steps, saved = _mmgnlse_step_grid(
-        parameters.length, dz, targets, save_every_step)
-    nt, nm, _ = size(initial_field)
-    fields = Array{ComplexF64}(undef, nt, nm, 1, length(saved))
-    fields[:, :, :, 1] .= initial_field
-    field_w = reshape(ifft(initial_field, 1), nt, nm)
-    workspace = _mmgnlse_scalar_cp_workspace(parameters.S, nt, nm)
-    save_index = 2
-    tolerance = 32eps(Float64) *
-                max(1.0, Float64(parameters.length))
-    for index in 1:length(steps)-1
-        z0, z1 = steps[index], steps[index + 1]
-        _mmgnlse_scalar_cp_step!(
-            workspace.next_field, field_w, parameters,
-            cache, workspace, z0, z1)
-        field_w, workspace.next_field =
-            workspace.next_field, field_w
-        if save_index <= length(saved) &&
-           abs(z1 - saved[save_index]) <= tolerance
-            @views fields[:, :, 1, save_index] .= fft(field_w, 1)
-            save_index += 1
-        end
-    end
-    save_index == length(saved) + 1 ||
-        error("Not every requested plane was saved.")
-    return MMGNLSESolution(
-        z=collect(saved), fields=fields, parameters=parameters,
-        initial_field=copy(initial_field), dz=dz, method=RK4IP(),
-        cache=(integration_z=collect(steps), core=cache,
-               workspace=workspace))
-end
-
 function _mmgnlse_solve_rk4ip(initial_field, parameters, dz, saveat,
                               ::Type{T}=Float64) where {T<:AbstractFloat}
-    cache = _mmgnlse_solver_cache(parameters, T)
-    # The dedicated scalar CP kernels are Float64 for now.
-    if T === Float64 && _mmgnlse_use_scalar_cp_fast_path(parameters, initial_field)
-        return _mmgnlse_solve_rk4ip_scalar_cp(
-            initial_field, parameters, dz, saveat, cache)
-    end
+    engine = _RK4IPEngine(parameters, T)
     targets, save_every_step = _mmgnlse_save_targets(parameters.length, saveat)
     steps, saved = _mmgnlse_step_grid(parameters.length, dz, targets, save_every_step)
     nt, nm, np = size(initial_field)
     fields = Array{Complex{T}}(undef, nt, nm, np, length(saved))
     fields[:, :, :, 1] .= initial_field
     field_w = ifft(Complex{T}.(initial_field), 1)
+    next_w = similar(field_w)
     save_index = 2
     tolerance = 32eps(Float64) * max(1.0, Float64(parameters.length))
     for index in 1:length(steps)-1
         z0, z1 = steps[index], steps[index + 1]
-        field_w = _mmgnlse_rk4ip_step(field_w, parameters, z0, z1, cache)
+        _engine_step!(next_w, field_w, engine, z0, z1)
+        field_w, next_w = next_w, field_w
         if save_index <= length(saved) && abs(z1 - saved[save_index]) <= tolerance
-            fields[:, :, :, save_index] .= fft(field_w, 1)
+            @views fields[:, :, :, save_index] .= fft(field_w, 1)
             save_index += 1
         end
     end
     save_index == length(saved) + 1 || error("Not every requested plane was saved.")
     return MMGNLSESolution(; z=Float64.(saved), fields,
         parameters, initial_field=copy(initial_field), dz=Float64(dz),
-        method=RK4IP(), cache=(; integration_z=Float64.(steps), core=cache,
-                               precision=_mmgnlse_precision_symbol(T)))
+        method=RK4IP(), cache=(; integration_z=Float64.(steps), core=engine.cache,
+                               precision=_mmgnlse_precision_symbol(T),
+                               evaluator=_evaluator_kind(engine.evaluator)))
 end
 
 function _mmgnlse_solve_tsit5(initial_field, parameters, dz, saveat, method)

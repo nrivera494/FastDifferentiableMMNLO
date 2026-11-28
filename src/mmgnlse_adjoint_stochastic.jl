@@ -560,17 +560,18 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
     save_lookup = Dict(index => output for
                        (output, index) in enumerate(save_indices))
 
-    cache = _mmgnlse_solver_cache(parameters, T)
+    engine = _RK4IPEngine(parameters, T)
     nt, nm, np = size(initial)
     checkpoints = Array{Complex{T},4}(
         undef, nt, nm, np, length(checkpoint_indices))
     field_w = ifft(Complex{T}.(initial), 1)
+    next_w = similar(field_w)
     @views checkpoints[:, :, :, 1] .= field_w
     checkpoint_cursor = 2
     for step_index in 1:length(integration_z)-1
-        field_w = _mmgnlse_rk4ip_step(
-            field_w, parameters,
-            integration_z[step_index], integration_z[step_index + 1], cache)
+        _engine_step!(next_w, field_w, engine,
+                      integration_z[step_index], integration_z[step_index + 1])
+        field_w, next_w = next_w, field_w
         if checkpoint_cursor <= length(checkpoint_indices) &&
            step_index + 1 == checkpoint_indices[checkpoint_cursor]
             @views checkpoints[:, :, :, checkpoint_cursor] .= field_w
@@ -599,22 +600,20 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
         segment_steps = last_state - first_state
         @views segment_states[:, :, :, 1] .=
             checkpoints[:, :, :, segment_index]
-        replay = copy(@view segment_states[:, :, :, 1])
         for local_step in 1:segment_steps
             global_step = first_state + local_step - 1
-            replay = _mmgnlse_rk4ip_step(
-                replay, parameters,
-                integration_z[global_step],
-                integration_z[global_step + 1], cache)
-            @views segment_states[:, :, :, local_step + 1] .= replay
+            field_w .= @view segment_states[:, :, :, local_step]
+            _engine_step!(next_w, field_w, engine,
+                          integration_z[global_step],
+                          integration_z[global_step + 1])
+            @views segment_states[:, :, :, local_step + 1] .= next_w
         end
         for local_step in segment_steps:-1:1
             global_step = first_state + local_step - 1
-            lambda_w = _mmgnlse_rk4ip_step_vjp(
-                @view(segment_states[:, :, :, local_step]),
-                lambda_w, parameters,
-                integration_z[global_step],
-                integration_z[global_step + 1], cache)
+            field_w .= @view segment_states[:, :, :, local_step]
+            _engine_step_vjp!(lambda_w, field_w, lambda_w, engine,
+                              integration_z[global_step],
+                              integration_z[global_step + 1])
             if haskey(save_lookup, global_step)
                 _mmgnlse_store_discrete_adjoint!(
                     fields, save_lookup[global_step], lambda_w,
@@ -640,7 +639,7 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
             checkpoint_count=length(checkpoint_indices),
             replay_peak_planes=maximum_segment_steps + 1,
             frame=:spectral,
-            core=cache,
+            core=engine.cache,
         ),
     )
 end
