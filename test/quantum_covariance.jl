@@ -228,6 +228,29 @@ end
         end
     end
 
+    @testset "compressed overlaps in the Raman bath" begin
+        # cp_compress fits complex factors and a tied fit may have negative
+        # weights; the bath uses the real part within the compression error
+        # (both used to throw, so matched ensembles rejected CP overlaps).
+        domain = MMGNLSEDomain(degrees_of_freedom(:time, :space), TimeGrid(2^9, 6.0))
+        props = compute_fiber_properties(StepIndex(; lambda0=1379.2e-9, core_radius=52.5e-6,
+                                                   NA=0.1), Silica(), 3)
+        field = gaussian_pulse(domain, 3; peak_power=1e5, fwhm=0.2, coefficients=[1.0, 0.3, 0.0])
+        count = SpectralPhotonNumber(; filter=Float64.((1:2^9) .<= 2^8))
+        parameters(S, L) = MMGNLSEParameters(domain; length=L, beta=props.beta, S,
+                                             n2=props.n2, omega0=props.omega0, raman=props.raman)
+        covariance(S) = quantum_covariance(count, solve_mmgnlse(field, parameters(S, 0.05), 0.005))
+        dense = covariance(props.S)
+        cp = cp_compress(props.S; error=1e-3)
+        for S in (cp, cp_compress_tied(props.S.values, 12; target_error=1e-3))
+            result = covariance(S)
+            @test result.sources.input[1] ≈ dense.sources.input[1] rtol=1e-4
+            @test result.sources.raman[1] ≈ dense.sources.raman[1] rtol=2e-3
+        end
+        ensemble = solve_mmgnlse_stochastic(field, parameters(cp, 0.01), 0.005, 2; seed=1)
+        @test size(get_spectral_field(ensemble)) == (2^9, 3, 1, 2)
+    end
+
     @testset "validation" begin
         parameters, field, _ = _qc_cw()
         solution = solve_mmgnlse(field, parameters, 0.01; method=Tsit5())

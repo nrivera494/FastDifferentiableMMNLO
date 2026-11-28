@@ -25,8 +25,16 @@ Every correction that changes numbers relative to v0 is listed under
     `soliton_jitter` (and the Raman curve of Fig. 2 on the project page), and
     any ensemble run with `RamanLangevin`. The legacy factor is 8 % low at
     2 THz detuning and 39 % low at 13 THz. The thermally dominated jitter case
-    changes by about 1 % plus the DC bin. The exact changes to the published
-    numbers will be listed here once the examples are rerun.
+    changes by about 1 % plus the DC bin.
+  - Rerunning the examples (Wigner against `ordering=:legacy`): in
+    `squeezing_spectral_filter` the Raman variance of the optimal filter is
+    32 % larger (0.0587 against 0.0446 shot-noise units), and the Fano factor
+    with Raman noise is 0.2855 (−5.44 dB) instead of the published 0.2671
+    (−5.73 dB), which also includes the adjoint correction below;
+    `quantum_covariance`, which contracts the bath at the planes where
+    ensembles inject it, gives 0.2895. In `soliton_jitter` the Raman jitter
+    rises by 0.43 % at every length; the vacuum and Gordon–Haus parts are
+    unchanged.
 
 ### Changed defaults
 
@@ -41,6 +49,13 @@ Every correction that changes numbers relative to v0 is listed under
   It uses the forward step; a different `dz_adj` (as in the v0 notebooks) is
   ignored with a warning. Pass `adjoint_mode=:continuous` for the previous
   behaviour.
+
+  It corrects one published number. The optimal-filter Fano factor of
+  `squeezing_spectral_filter` was 0.2159, from the continuous adjoint at
+  1 mm steps, which is not converged there (0.2206, 0.2159 and 0.2235 at 2,
+  1 and 0.5 mm). The discrete adjoint gives 0.2268 at all three steps and
+  matches finite differences of the forward map to 0.1 %. Step-index
+  squeezing moves from −7.679 to −7.681 dB.
 
 ### Changed behaviour
 
@@ -62,7 +77,10 @@ Every correction that changes numbers relative to v0 is listed under
   noise was missing. The v0 keyword `noise=F` keeps its input-only meaning;
   `noise_model=QuantumNoiseModel(loss=nothing, ...)` omits a reservoir
   explicitly. A negative `alpha` (gain without its noise) is rejected when the
-  loss reservoir is on.
+  loss reservoir is on. In `step_index_squeezing` the multimode Raman bath at
+  300 K moves the long-pass Fano factor from −7.68 dB (input noise only, as
+  published) to −5.68 dB (`quantum_covariance`; a 100-trajectory matched
+  ensemble gives −5.30 ± 0.6 dB).
 - **Ensemble random streams.** Each trajectory now draws from its own
   stream derived from `seed`, so results do not depend on the thread count.
   The sampled input noise is no longer kept unless `keep_input_noise=true`
@@ -79,6 +97,15 @@ Every correction that changes numbers relative to v0 is listed under
 
 ### Fixed
 
+- **Matched noise with compressed overlaps** (found while porting the
+  notebooks; never released). `quantum_covariance` and the default, matched
+  ensembles rejected `cp_compress` results, whose factors are complex, and
+  tied fits with negative weights, so the v0 call
+  `solve_mmgnlse_stochastic(field, parameters_cp, dz, n)` failed. The Raman
+  bath now uses the real part of the reconstructed tensor and accepts
+  departures from a real, positive pair matrix within the compression error;
+  at error 1e-3 the Raman variance is within 1e-5 (CP) and 5e-4 (tied CP) of
+  the dense tensor's.
 - **Custom-profile (finite-difference) modes were not reproducible inside
   degenerate groups.** Arpack started from a random vector, so repeated
   builds rotated degenerate pairs (LP₁₁ and so on) differently and their
@@ -328,6 +355,26 @@ Every correction that changes numbers relative to v0 is listed under
 - `MMGNLSEParameters(...; self_steepening=true|false)`.
 - Stochastic ensembles that store only the input and final planes
   (`terminal_only=true`).
+
+### Examples
+
+- The notebooks have their own environment (`example_notebooks/Project.toml`,
+  with the package as a path dependency) and a size switch,
+  `PP_NOTEBOOK_SIZE = smoke | demo | full`. `run_notebooks.jl` runs them as
+  scripts or through Jupyter and writes `run_report_<size>.md` with times and
+  each notebook's `RESULT` lines; `executed_demo/` and `executed_full/` keep
+  executed copies.
+- `cpu_versions/` has CPU versions of the five GPU examples: the exact
+  Gauss–Hermite quadrature with the streaming kernel and Float32 for the GRIN
+  ones (1,035 modes, 1 m in 1.3 h on an idle M5), a grid-rule `NodalOverlap`
+  for the modal half of `full_field_vs_cp` (the full-field solver stays
+  CUDA-only), the tied CP for the 30-mode soliton, and parallel ensembles.
+- Notebook changes: v0-style input-only ensembles pass `noise=1`, adjoints use
+  the forward step, compression asks for `overlap_representation=:dense`,
+  the OM4 launch phases are seeded, and the birefringent example runs its
+  adjoint on the same step grid as automatic differentiation. Its v0 remark
+  that the two agree for x but not y came from `saveat=0.1`, which added
+  short steps to the forward grid; on one grid they agree to 1e-11.
 
 ### Known issues
 

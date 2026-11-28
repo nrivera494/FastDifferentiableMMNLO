@@ -59,7 +59,11 @@ function _raman_bath_geometry(overlap::NodalOverlap, ::Type{T}) where {T}
                                  collect(1:K), K)
 end
 
-function _raman_bath_geometry(overlap::SpatialOverlap, ::Type{T}) where {T}
+# `tolerance` is the relative size of negative pair-matrix eigenvalues that are
+# accepted (and dropped): roundoff for an exact overlap, the compression error
+# for a reconstructed CP overlap.
+function _raman_bath_geometry(overlap::SpatialOverlap, ::Type{T};
+                              tolerance::Real=1e-10) where {T}
     S = overlap.values
     all(isreal, S) || throw(ArgumentError(
         "The pair factorization of the Raman bath assumes real modes."))
@@ -79,7 +83,7 @@ function _raman_bath_geometry(overlap::SpatialOverlap, ::Type{T}) where {T}
     C = (C + transpose(C)) / 2
     F = eigen(Symmetric(C))
     scale = maximum(abs, F.values)
-    minimum(F.values) >= -1e-10 * scale || throw(ArgumentError(
+    minimum(F.values) >= -tolerance * scale || throw(ArgumentError(
         "The overlap's pair matrix is not positive semidefinite " *
         "(minimum eigenvalue $(minimum(F.values)) of $scale); it has no local " *
         "Raman bath."))
@@ -98,10 +102,22 @@ function _raman_bath_geometry(overlap::SpatialOverlap, ::Type{T}) where {T}
     return _RamanBathGeometry{T}(T.(reduce(hcat, values)), T.(coefficient), process, nprocess)
 end
 
-_raman_bath_geometry(overlap::MMGNLSECPDecomposition, ::Type{T}) where {T} =
-    cp_is_symmetric(overlap) && all(>=(0), real.(overlap.λ)) ?
-        _raman_bath_geometry(NodalOverlap(overlap), T) :
-        _raman_bath_geometry(SpatialOverlap(cp_reconstruct_mmgnlse(overlap)), T)
+function _raman_bath_geometry(overlap::MMGNLSECPDecomposition, ::Type{T}) where {T}
+    cp_is_symmetric(overlap) && all(>=(0), real.(overlap.λ)) &&
+        return _raman_bath_geometry(NodalOverlap(overlap), T)
+    # A compressed overlap of real modes (cp_compress fits complex factors, a
+    # tied fit may have negative weights): the bath uses the real part of the
+    # reconstruction and tolerates departures from a real, positive
+    # semidefinite pair matrix at the level of the compression error.
+    S = cp_reconstruct_mmgnlse(overlap)
+    fit = isfinite(overlap.relative_error) ? overlap.relative_error : 0.0
+    drift = eltype(S) <: Complex ? norm(imag.(S)) / norm(real.(S)) : 0.0
+    drift <= max(10fit, 1e-2) || throw(ArgumentError(
+        "This CP overlap is complex (imaginary part $(round(drift; sigdigits=2)) of " *
+        "the real part); the Raman bath assumes real modes."))
+    tolerance = max(1e-10, 10 * max(fit, drift))
+    return _raman_bath_geometry(SpatialOverlap(real.(S)), T; tolerance)
+end
 
 _raman_bath_geometry(overlap, ::Type) = throw(ArgumentError(
     "No Raman bath for overlap type $(typeof(overlap)); use a dense, nodal or tied CP overlap."))
