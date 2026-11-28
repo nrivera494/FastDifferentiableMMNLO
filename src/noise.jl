@@ -194,3 +194,144 @@ function agarwal_raman_response(nt::Integer, dt::T,
                 exp.(-tpos .* T(1e15) ./ tau2) .* sin.(tpos .* T(1e15) ./ tau1)
     return forward_fft(hrt, dims=1)
 end
+
+# -- Quantum noise model ----------------------------------------------------------
+#
+# Truncated-Wigner (symmetrized) conventions in photon-bin coordinates
+# B_k = sqrt(w_k) u_k, with w_k = T_window / (ħ ω_k): vacuum has E|δB|² = 1/2.
+# Every deterministic loss or gain rate has a matching reservoir:
+#
+#   loss α, occupation n:  dB = -α/2 B dz + sqrt(α (n + 1/2)) dZ
+#   gain g, factor nsp:    dB =  g/2 B dz + sqrt(g (nsp - 1/2)) dZ
+#
+# with E[dZ dZ*] = dz. Over a step [z0, z1] the injected covariance is
+# Q = ∫ exp(∫_s^z1 (g - α)) D(s) ds, sampled as sqrt(Q/2) (ξ1 + iξ2), which
+# is exact for the linear dynamics.
+
+abstract type AbstractInputState end
+
+"""Coherent input: vacuum fluctuations, symmetrized variance 1/2 per photon bin."""
+struct CoherentInput <: AbstractInputState end
+
+"""Displaced thermal input with `occupation` photons per bin."""
+struct ThermalInput{T<:Real} <: AbstractInputState
+    occupation::T
+end
+ThermalInput(; occupation) = ThermalInput(occupation)
+
+"""
+Circular excess noise `δB = sqrt(F)/2 (ξ1 + iξ2)`; `F = 1` is vacuum. A
+diagnostic: `F < 1` is not a physical (squeezed) state.
+"""
+struct ExcessInput{T} <: AbstractInputState
+    fano::T
+end
+
+"""Reservoir for every positive `alpha`, with thermal `occupation` (default 0)."""
+struct LossBath{T<:Real}
+    occupation::T
+end
+LossBath(; occupation=0.0) = LossBath(float(occupation))
+
+"""Reservoir for every positive `gain`, with spontaneous-emission factor `nsp ≥ 1`."""
+struct GainBath{T<:Real}
+    nsp::T
+end
+function GainBath(; nsp=1.0)
+    nsp >= 1 || throw(ArgumentError("nsp must be at least 1."))
+    return GainBath(float(nsp))
+end
+
+"""Raman phonon bath at `temperature_K` for the material's Raman response."""
+struct RamanBath{T<:Real}
+    temperature_K::T
+end
+RamanBath(; temperature_K=300.0) = RamanBath(float(temperature_K))
+
+"""
+    QuantumNoiseModel(; input=CoherentInput(), loss=LossBath(), gain=GainBath(),
+                        raman=RamanBath())
+
+Quantum noise for truncated-Wigner ensembles and linearized covariance. Each
+reservoir applies wherever its deterministic process is present (positive
+`alpha`, positive `gain`, a Raman response with `n2 > 0`); set one to
+`nothing` to omit it explicitly, which is no longer a matched quantum model.
+"""
+struct QuantumNoiseModel{I<:AbstractInputState,L,G,R}
+    input::I
+    loss::L
+    gain::G
+    raman::R
+end
+QuantumNoiseModel(; input=CoherentInput(), loss=LossBath(), gain=GainBath(),
+                  raman=RamanBath()) = QuantumNoiseModel(input, loss, gain, raman)
+
+_input_fano(::CoherentInput) = 1.0
+_input_fano(input::ThermalInput) = 2 * float(input.occupation) + 1
+_input_fano(input::ExcessInput) = input.fano
+
+# Photon weights in the solver's unshifted frequency order.
+_unshifted_photon_weights(parameters) = ifftshift(_mmgnlse_photon_weights(parameters))
+
+function _validate_bath_rates(parameters, model::QuantumNoiseModel)
+    if model.loss !== nothing && any(<(0), parameters.alpha)
+        throw(ArgumentError("A loss reservoir needs alpha >= 0; negative alpha is " *
+                            "gain without its noise. Use gain for amplification."))
+    end
+    if model.gain !== nothing && any(<(0), parameters.gain)
+        throw(ArgumentError("A gain reservoir needs gain >= 0."))
+    end
+    return nothing
+end
+
+_bath_active(::Nothing, rates) = false
+_bath_active(bath, rates) = any(>(0), rates)
+
+"""
+Per-bin amplitude `sqrt(Q/2) / sqrt(w)` of the loss and gain noise injected at
+the end of the step [z0, z1] (unshifted order, zero where w = 0).
+"""
+function _linear_bath_amplitude!(amplitude, parameters, model::QuantumNoiseModel,
+                                 weights, z0, z1)
+    h = z1 - z0
+    loss_on = _bath_active(model.loss, parameters.alpha)
+    gain_on = _bath_active(model.gain, parameters.gain)
+    if !(loss_on || gain_on)
+        fill!(amplitude, 0)
+        return amplitude
+    end
+    alpha0 = _mmgnlse_profile_slice(parameters.alpha, parameters, z0)
+    gain0 = _mmgnlse_profile_slice(parameters.gain, parameters, z0)
+    occupation = loss_on ? model.loss.occupation : 0.0
+    nsp = gain_on ? model.gain.nsp : 1.0
+    density(alpha, gain) = (loss_on ? alpha .* (occupation + 0.5) : zero.(alpha)) .+
+                           (gain_on ? gain .* (nsp - 0.5) : zero.(gain))
+    if size(parameters.alpha, 4) == 1 && size(parameters.gain, 4) == 1
+        rate = gain0 .- alpha0
+        growth = @. ifelse(abs(rate * h) < 1e-8, h * (1 + rate * h / 2),
+                           expm1(rate * h) / rate)
+        Q = density(alpha0, gain0) .* growth
+    else
+        alpha1 = _mmgnlse_profile_slice(parameters.alpha, parameters, z1)
+        gain1 = _mmgnlse_profile_slice(parameters.gain, parameters, z1)
+        net = _mmgnlse_profile_integral(parameters.gain, parameters, z0, z1) .-
+              _mmgnlse_profile_integral(parameters.alpha, parameters, z0, z1)
+        Q = (h / 2) .* (density(alpha0, gain0) .* exp.(net) .+ density(alpha1, gain1))
+    end
+    nt = size(amplitude, 1)
+    @inbounds for p in axes(amplitude, 3), m in axes(amplitude, 2), k in 1:nt
+        w = weights[k]
+        q = Q[k, size(Q, 2) == 1 ? 1 : m, size(Q, 3) == 1 ? 1 : p]
+        amplitude[k, m, p] = w > 0 && q > 0 ? sqrt(q / 2 / w) : 0.0
+    end
+    return amplitude
+end
+
+function _inject_linear_noise!(field_w, amplitude, rng)
+    @inbounds for index in eachindex(field_w)
+        a = amplitude[index]
+        iszero(a) && continue
+        field_w[index] += a * complex(randn(rng), randn(rng))
+    end
+    return field_w
+end

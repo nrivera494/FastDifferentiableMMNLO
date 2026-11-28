@@ -24,7 +24,8 @@ const _EN = PulsePropagation
     @test other.fields != serial.fields
 
     # Each trajectory is the deterministic solve of its own noisy input.
-    noisy = solve_mmgnlse_stochastic(initial, parameters, dz, 3; seed=11,
+    # Initial noise only (the v0 keyword), so a deterministic solve reproduces it.
+    noisy = solve_mmgnlse_stochastic(initial, parameters, dz, 3; seed=11, noise=1,
                                      keep_input_noise=true, saveat=:steps)
     weights = _EN._mmgnlse_photon_weights(parameters)
     for trajectory in 1:3
@@ -65,7 +66,12 @@ const _EN = PulsePropagation
     @test isapprox(variance, 1.0; rtol=0.02)
 
     # Non-engine methods run serially through solve_mmgnlse.
-    tsit = solve_mmgnlse_stochastic(initial, parameters, dz, 2; seed=11,
+    tsit = solve_mmgnlse_stochastic(initial, parameters, dz, 2; seed=11, noise=1,
                                     method=Tsit5(), saveat=:steps)
-    @test norm(tsit.fields .- serial.fields[:, :, :, :, 1:2]) / norm(tsit.fields) < 1e-3
+    input_only = solve_mmgnlse_stochastic(initial, parameters, dz, 2; seed=11, noise=1,
+                                          saveat=:steps)
+    @test norm(tsit.fields .- input_only.fields) / norm(tsit.fields) < 1e-3
+    # Matched reservoirs (loss, gain and Raman in this fixture) add distributed
+    # noise, so the full model differs from initial noise only.
+    @test serial.fields[:, :, :, :, 1:2] != input_only.fields
 end

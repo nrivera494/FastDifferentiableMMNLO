@@ -22,6 +22,7 @@ include("mmgnlse_solver.jl")
 include("engine.jl")
 include("nodal.jl")
 include("nodal_stream.jl")
+include("noise_raman.jl")
 include("ensembles.jl")
 include("mmgnlse_bend.jl")
 include("experimental_full_field.jl")
@@ -136,6 +137,13 @@ export TimeGrid,
        solve_adjoint,
        get_autodiff_adjoint,
        solve_mmgnlse_stochastic,
+       QuantumNoiseModel,
+       CoherentInput,
+       ThermalInput,
+       ExcessInput,
+       LossBath,
+       GainBath,
+       RamanBath,
        gaussian_pulse,
        get_temporal_field,
        get_spectral_field,

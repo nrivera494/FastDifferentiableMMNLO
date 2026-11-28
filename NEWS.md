@@ -43,6 +43,12 @@ Every correction that changes numbers relative to v0 is listed under
 
 ### Changed behaviour
 
+- **Ensembles include distributed quantum noise by default.** v0 ensembles
+  added initial noise only, so loss gave false squeezing and multimode Raman
+  noise was missing. The v0 keyword `noise=F` keeps its input-only meaning;
+  `noise_model=QuantumNoiseModel(loss=nothing, ...)` omits a reservoir
+  explicitly. A negative `alpha` (gain without its noise) is rejected when the
+  loss reservoir is on.
 - **Ensemble random streams.** Each trajectory now draws from its own
   stream derived from `seed`, so results do not depend on the thread count.
   The sampled input noise is no longer kept unless `keep_input_noise=true`
@@ -124,6 +130,28 @@ Every correction that changes numbers relative to v0 is listed under
   - `store=:final` keeps only the last plane;
   - `store=:none` with `observables=(...)` keeps only the values, an array
     `observables × planes × trajectories`.
+
+- **Matched quantum noise in ensembles** (`noise_model=QuantumNoiseModel()`,
+  the new default). Each reservoir applies wherever its deterministic
+  process is present:
+  - `LossBath(occupation)` for every positive `alpha`;
+  - `GainBath(nsp)` for every positive `gain`;
+  - `RamanBath(temperature_K)` for the Raman response. This multimode,
+    spatially local phonon bath covers one polarization or x/y with the
+    anisotropic channels. It is built from the nodes of a positive
+    quadrature or from the positive factorization of a dense overlap, and
+    applied once per step as a norm-conserving Cayley (Stratonovich) update.
+
+  Input states are `CoherentInput`, `ThermalInput` or `ExcessInput`. Tests
+  against exact Gaussian channels:
+  - coherent light through any loss stays at shot noise;
+  - the amplifier variance is `G − 1/2` (plus `nsp`);
+  - a thermal bath is stationary;
+  - competing gain and loss reach the analytic steady state.
+
+  The Raman bath reproduces the overlap tensor (1e-12 / 1e-10), conserves
+  photon number per step (< 1e-9) and reduces to the scalar spectrum for one
+  mode.
 
 ### Added (previously only on unpublished branches)
 

@@ -1,4 +1,4 @@
 julia = "1.12.5"
-commit = "a97381b"
+commit = "bfd16ba"
 entries = 88
-generated = "2026-11-28T10:32:55.273"
+generated = "2026-11-28T10:45:55.751"

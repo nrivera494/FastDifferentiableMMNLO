@@ -7,7 +7,7 @@
 
 """Integrate `field_w` (spectral, overwritten) over `steps`, saving planes."""
 function _engine_integrate!(saved_fields, field_w, next_w, engine::_RK4IPEngine,
-                            steps, saved; save_initial::Bool=true)
+                            steps, saved; save_initial::Bool=true, after_step=nothing)
     length_m = Float64(engine.parameters.length)
     tolerance = 32eps(Float64) * max(1.0, length_m)
     # Plane 1 is the initial field; the caller may have stored it already.
@@ -17,6 +17,7 @@ function _engine_integrate!(saved_fields, field_w, next_w, engine::_RK4IPEngine,
         z0, z1 = steps[index], steps[index + 1]
         _engine_step!(next_w, field_w, engine, z0, z1)
         field_w .= next_w
+        after_step === nothing || after_step(field_w, z0, z1)
         if save_index <= length(saved) && abs(z1 - saved[save_index]) <= tolerance
             @views saved_fields[:, :, :, save_index] .= fft(field_w, 1)
             save_index += 1
@@ -92,7 +93,8 @@ RK4IP on the CPU uses the shared engine. Other methods, backends and options
 """
 function solve_mmgnlse_stochastic(initial_field, parameters::MMGNLSEParameters,
                                   dz::Real, ntraj::Integer;
-                                  noise=1, seed=nothing, rng=nothing,
+                                  noise_model::QuantumNoiseModel=QuantumNoiseModel(),
+                                  noise=nothing, seed=nothing, rng=nothing,
                                   parallel::Symbol=:auto, store::Symbol=:fields,
                                   observables=(), keep_input_noise::Bool=false,
                                   saveat=nothing, precision::Symbol=:float64,
@@ -105,10 +107,20 @@ function solve_mmgnlse_stochastic(initial_field, parameters::MMGNLSEParameters,
     master = _ensemble_seed(seed, rng)
     mean_field = _mmgnlse_validate_initial_field(initial_field, parameters)
     target = parameter_field_shape(parameters)
-    fano = _mmgnlse_noise_specification(noise, target)
+    # The v0 keyword `noise = F` means initial circular noise only.
+    model = noise === nothing ? noise_model :
+            QuantumNoiseModel(ExcessInput(noise), nothing, nothing, nothing)
+    _validate_bath_rates(parameters, model)
+    fano = _mmgnlse_noise_specification(_input_fano(model.input), target)
     weights = _mmgnlse_photon_weights(parameters)
     observables = Tuple(observables)
     engine_path = backend === :cpu && method isa RK4IP && isempty(kwargs)
+    raman_on = _raman_bath_active(model.raman, parameters)
+    distributed = _bath_active(model.loss, parameters.alpha) ||
+                  _bath_active(model.gain, parameters.gain) || raman_on
+    distributed && !engine_path && throw(ArgumentError(
+        "Distributed quantum noise needs the CPU RK4IP engine; use method=RK4IP() " *
+        "and backend=:cpu, or omit the reservoirs in noise_model."))
     nworkers = engine_path ? _ensemble_worker_count(parallel, ntraj) : 1
 
     step = Float64(dz)
@@ -126,7 +138,9 @@ function solve_mmgnlse_stochastic(initial_field, parameters::MMGNLSEParameters,
     input_noise = keep_input_noise ? zeros(ComplexF64, nt, nm, np, ntraj) : nothing
 
     context = (; parameters, mean_field, fano, weights, master, steps, saved, step,
-               store, observables, fields, values, input_noise, ntraj, nworkers)
+               store, observables, fields, values, input_noise, ntraj, nworkers,
+               model, distributed, raman_on,
+               raw_weights=_unshifted_photon_weights(parameters))
     if !engine_path
         _ensemble_serial_generic!(context, method, backend, saveat, kwargs)
     elseif nworkers == 1
@@ -150,8 +164,8 @@ function solve_mmgnlse_stochastic(initial_field, parameters::MMGNLSEParameters,
     return MMGNLSEStochasticSolution(
         z=Float64.(store === :final ? saved[end:end] : saved), fields=fields,
         parameters=parameters,
-        noise=(fano=fano, weights=weights, seed=master, photon_noise=input_noise,
-               workers=nworkers, store=store),
+        noise=(model=model, fano=fano, weights=weights, seed=master,
+               photon_noise=input_noise, workers=nworkers, store=store),
         values=values, observables=observables)
 end
 
@@ -185,13 +199,36 @@ function _ensemble_worker!(context, engine::_RK4IPEngine{T}, worker::Int) where 
     next_w = similar(field_w)
     traj_fields = Array{Complex{T}}(undef, nt, nm, np, length(context.saved))
     delta_b = zeros(ComplexF64, nt, nm, np)
+    amplitude = zeros(Float64, nt, nm, np)
+    cached_step = Ref(NaN)
+    constant = size(context.parameters.alpha, 4) == 1 &&
+               size(context.parameters.gain, 4) == 1
+    linear_on = _bath_active(context.model.loss, context.parameters.alpha) ||
+                _bath_active(context.model.gain, context.parameters.gain)
+    bath = context.raman_on ?
+           _RamanBathWorkspace(context.parameters, context.model.raman, T) : nothing
     for trajectory in worker:context.nworkers:context.ntraj
-        _sample_trajectory_noise!(delta_b, context.fano, context.weights,
-                                  _trajectory_rng(context.master, trajectory))
+        rng = _trajectory_rng(context.master, trajectory)
+        _sample_trajectory_noise!(delta_b, context.fano, context.weights, rng)
         noisy = _mmgnlse_add_photon_noise(context.mean_field, delta_b, context.weights)
         field_w .= ifft(Complex{T}.(noisy), 1)
+        inject! = !context.distributed ? nothing : function (state, z0, z1)
+            h = Float64(z1 - z0)
+            if linear_on
+                if !(constant && cached_step[] == h)
+                    _linear_bath_amplitude!(amplitude, context.parameters, context.model,
+                                            context.raw_weights, z0, z1)
+                    cached_step[] = constant ? h : NaN
+                end
+                _inject_linear_noise!(state, amplitude, rng)
+            end
+            if bath !== nothing
+                _sample_raman_bath!(bath, context.parameters, h, rng)
+                _raman_cayley!(state, bath, engine.cache.nonlinear_prefactor)
+            end
+        end
         _engine_integrate!(traj_fields, field_w, next_w, engine, context.steps,
-                           context.saved)
+                           context.saved; after_step=inject!)
         _ensemble_record!(context, trajectory, traj_fields, delta_b)
     end
     return nothing
