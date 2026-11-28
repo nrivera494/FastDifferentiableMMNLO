@@ -7,6 +7,7 @@
 #   _TensorEvaluator    any overlap (dense, component, CP) through the reference
 #                       contractions; allocating; the fallback and the VJP
 #                       reference.
+#   _DenseEvaluator     dense spatial overlaps as pair-channel GEMMs, with VJP.
 #   _ScalarCPEvaluator  the dedicated Float64 scalar CP kernels (general,
 #                       tied symmetric, separable HG); forward only, so its VJP
 #                       falls back to the tensor contractions.
@@ -59,6 +60,7 @@ function _select_evaluator(parameters, cache, nt::Int, nm::Int, np::Int;
         return _NodalEvaluator(overlap, cache, nt, np)
     end
     overlap isa VectorNodalOverlap && return _VectorNodalEvaluator(overlap, cache, nt, np)
+    overlap isa SpatialOverlap && return _DenseEvaluator(overlap, cache, nt, np)
     S = parameters.S
     if T === Float64 && np == 1 && S isa MMGNLSECPDecomposition &&
        S.metadata.layout == :spatial

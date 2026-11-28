@@ -10,7 +10,8 @@ function _macrobend_si_problem(; nmodes=6, nt=2^9, window=3.0, fiber_length=0.01
                                n2=nothing, cp=false)
     fiber = StepIndex(lambda0=1.3e-6, core_radius=25e-6, NA=0.22)
     props = compute_fiber_properties(fiber, Silica(), nmodes;
-        grid_size=97, grid_half_width=50e-6, beta_order=3)
+        grid_size=97, grid_half_width=50e-6, beta_order=3,
+        overlap_representation=:dense)
     domain = MMGNLSEDomain(degrees_of_freedom(:time, :space),
                            TimeGrid(nt, window))
     S = cp ? cp_compress(props.S; error=1e-8) : props.S

@@ -63,23 +63,20 @@ function _raman_bath_geometry(overlap::SpatialOverlap, ::Type{T}) where {T}
     S = overlap.values
     all(isreal, S) || throw(ArgumentError(
         "The pair factorization of the Raman bath assumes real modes."))
-    S = real.(S)
     nm = size(S, 1)
-    # Orthonormal basis of real symmetric nm × nm matrices.
-    basis = Matrix{Float64}[]
-    for n in 1:nm, m in 1:n
-        E = zeros(nm, nm)
+    # Orthonormal basis e_μ of real symmetric nm × nm matrices, as columns of
+    # E (nm² × nb); the pair matrix is C = Eᵀ S E with S as an nm² × nm² matrix.
+    pairs = [(m, n) for n in 1:nm for m in 1:n]
+    E = zeros(nm^2, length(pairs))
+    for (μ, (m, n)) in enumerate(pairs)
         if m == n
-            E[m, m] = 1
+            E[m + (n - 1) * nm, μ] = 1
         else
-            E[m, n] = E[n, m] = 1 / sqrt(2)
+            E[m + (n - 1) * nm, μ] = E[n + (m - 1) * nm, μ] = 1 / sqrt(2)
         end
-        push!(basis, E)
     end
-    nb = length(basis)
-    C = [sum(basis[μ][m, n] * S[m, n, p, q] * basis[ν][p, q]
-             for m in 1:nm, n in 1:nm, p in 1:nm, q in 1:nm) for μ in 1:nb, ν in 1:nb]
-    C = (C + C') / 2
+    C = transpose(E) * (reshape(real.(S), nm^2, nm^2) * E)
+    C = (C + transpose(C)) / 2
     F = eigen(Symmetric(C))
     scale = maximum(abs, F.values)
     minimum(F.values) >= -1e-10 * scale || throw(ArgumentError(
@@ -91,7 +88,7 @@ function _raman_bath_geometry(overlap::SpatialOverlap, ::Type{T}) where {T}
     for (μ, eigenvalue) in enumerate(F.values)
         eigenvalue > 1e-12 * scale || continue
         nprocess += 1
-        H = sqrt(eigenvalue) .* sum(basis[ν] .* F.vectors[ν, μ] for ν in 1:nb)
+        H = sqrt(eigenvalue) .* reshape(E * F.vectors[:, μ], nm, nm)
         G = eigen(Symmetric(H))
         for (j, λ) in enumerate(G.values)
             abs(λ) > 1e-14 * maximum(abs, G.values) || continue

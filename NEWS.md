@@ -46,16 +46,17 @@ Every correction that changes numbers relative to v0 is listed under
 
 - **`compute_fiber_properties` chooses the overlap representation**
   (`overlap_representation=:auto`, the new default; v0 always built dense
-  `S`). The choice is exact: dense `S` for up to 16 modes, otherwise a
-  `NodalOverlap` quadrature (Gauss–Hermite for GRIN, a new polar rule for
-  step-index LP modes, the sampling-grid rectangle rule for custom
-  profiles). Dense is also skipped when `M⁴` values exceed
+  `S`). The choice is exact and follows measured step costs (M5 CPU,
+  Nt = 1024, 4 threads): dense `S` for up to 10 GRIN, 16 step-index or 20
+  custom-profile modes, otherwise a `NodalOverlap` quadrature (Gauss–Hermite
+  for GRIN, a new polar rule for step-index LP modes, the sampling-grid
+  rectangle rule for custom profiles, which is the same discrete integral as
+  dense `S`). Dense is also skipped when `M⁴` values exceed
   `overlap_max_tensor_bytes` (default half the memory). The choice is
-  recorded in `config.overlap`; `:dense` restores the v0 behaviour. Above 16
-  GRIN or step-index modes the quadrature integrates the analytic modes
-  exactly, so `S` differs from the sampled dense tensor by its grid error
-  (1e-6 for GRIN at the default grid).
-
+  recorded in `config.overlap`; `:dense` restores the v0 behaviour. The GRIN
+  and step-index quadratures integrate the analytic modes exactly, so `S`
+  differs from the sampled dense tensor by its grid error (1e-6 for GRIN at
+  the default grid).
 - **Ensembles include distributed quantum noise by default.** v0 ensembles
   added initial noise only, so loss gave false squeezing and multimode Raman
   noise was missing. The v0 keyword `noise=F` keeps its input-only meaning;
@@ -83,6 +84,11 @@ Every correction that changes numbers relative to v0 is listed under
   builds rotated degenerate pairs (LP₁₁ and so on) differently and their
   overlaps and β fits changed between runs. The solve now starts from a fixed
   vector.
+- **Step-index fibers with very large V crashed.** `besselkx` overflows
+  (AmosException) for high azimuthal orders near cutoff, which the LP root
+  scan meets for V ≳ 60 (for example 105 μm, NA 0.22 at 1030 nm). Bessel-K
+  ratios are now evaluated in the log domain with the small-argument form
+  where `besselkx` overflows.
 - **Step-index fibers with large V returned spurious LP modes.** For high
   azimuthal orders both terms of the LP characteristic function underflow to
   exactly zero near `u = 0`, and the root scan accepted those zeros as roots
@@ -230,9 +236,23 @@ Every correction that changes numbers relative to v0 is listed under
   (β) and 1e-6 (α, gain, n2), and chain with mode-solver derivatives so an
   observable can be differentiated with respect to fiber geometry and
   wavelength.
+- **Dense overlaps are evaluated as pair-channel matrix products.** The
+  Kerr and Raman terms of a dense `S` (one or two polarizations) are one GEMM
+  per term over the `M²` pair channels `A_c conj(A_d)`, with an analytic VJP,
+  instead of an `M⁴` loop over time slices: 0.4, 1.7 and 5.3 ms per RK4IP step
+  at 3, 6 and 10 modes against 2.2, 35 and 280 ms before (Nt = 1024). It
+  matches the reference contraction to 1e-12 (VJP 1e-11).
 - **`cp_compress_tied(S, rank; schedule, target_error)`**: supported staged
   tied-CP fit (learning-rate restarts warm-started from the previous stage),
   which passes the single-rate plateau; reports the achieved error.
+- **`beta_sensitivity(fiber, material, num_modes; parameter)`**: derivative
+  of the fitted `TaylorBeta` coefficients with respect to the core radius or
+  NA of `GRIN` and `StepIndex` fibers (scalar and weak-guidance vector modes):
+  analytic for GRIN, the implicit derivative of the characteristic equation
+  for step-index. With the adjoint's parameter gradients, an observable's
+  derivative with respect to the GRIN core radius (β and the exact `k0 NA/a`
+  scaling of the overlap) matches a Richardson-extrapolated finite difference
+  of the whole pipeline (rebuild the fiber, propagate) to 2e-5.
 - **`HomodyneQuadrature(local_oscillator; phase)`** observable,
   `Re(exp(−iφ) Σ conj(L) B)` in photon units (vacuum variance 1/4).
 - **Detection.** `photon_statistics(ensemble, filters...; efficiency)` gives

@@ -17,4 +17,6 @@ using PulsePropagation
     include("vector_modes.jl")
     include("parameter_gradients.jl")
     include("overlap_auto.jl")
+    include("dense_kernel.jl")
+    include("sensitivity.jl")
 end

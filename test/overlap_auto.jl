@@ -2,20 +2,22 @@ using LinearAlgebra
 
 @testset "Automatic overlap representation" begin
     grin = GRIN(; lambda0=1030e-9, core_radius=25e-6, NA=0.2)
-    small = compute_fiber_properties(grin, Silica(), 10)
-    @test small.S isa SpatialOverlap
-    @test small.config.overlap.requested === :auto
-    @test small.config.overlap.representation === :dense
     large = compute_fiber_properties(grin, Silica(), 21)
-    @test large.S isa NodalOverlap
+    @test large.S isa NodalOverlap                       # GRIN: quadrature at any M
+    @test large.config.overlap.requested === :auto
     @test large.config.overlap.representation === :quadrature
-    # A memory cap below M⁴ values also selects the quadrature.
-    capped = compute_fiber_properties(grin, Silica(), 10; overlap_max_tensor_bytes=1000)
-    @test capped.S isa NodalOverlap
+    @test compute_fiber_properties(grin, Silica(), 6).S isa SpatialOverlap
     forced = compute_fiber_properties(grin, Silica(), 21; overlap_representation=:dense)
     @test forced.S isa SpatialOverlap
     # Exact GH quadrature vs dense sampled modes: equal to the grid sampling error.
     @test nodal_overlap_tensor(large.S) ≈ forced.S.values rtol=1e-6
+    small = compute_fiber_properties(grin, Silica(), 10; overlap_representation=:dense)
+    step = StepIndex(; lambda0=1550e-9, core_radius=25e-6, NA=0.14)     # V ≈ 14
+    @test compute_fiber_properties(step, Silica(), 6).S isa SpatialOverlap
+    @test compute_fiber_properties(step, Silica(), 20).S isa NodalOverlap
+    # A memory cap below M⁴ values also selects the quadrature.
+    @test compute_fiber_properties(step, Silica(), 6;
+                                   overlap_max_tensor_bytes=1000).S isa NodalOverlap
 
     @testset "step-index polar rule" begin
         fiber = StepIndex(; lambda0=1550e-9, core_radius=10e-6, NA=0.14)

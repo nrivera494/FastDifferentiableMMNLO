@@ -20,6 +20,7 @@ include("mmgnlse_cache.jl")
 include("mmgnlse_scalar_cp_kernels.jl")
 include("mmgnlse_solver.jl")
 include("engine.jl")
+include("dense_kernel.jl")
 include("nodal.jl")
 include("nodal_stream.jl")
 include("vector_modes.jl")
@@ -51,6 +52,7 @@ export TimeGrid,
        VectorNodalOverlap,
        VectorModeData,
        vector_overlap_tensors,
+       beta_sensitivity,
        ComponentOverlap,
        NoRaman,
        AgarwalRaman,

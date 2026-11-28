@@ -446,8 +446,8 @@ function _lp_polarization_integrals(fiber::StepIndex, material, label, wavelengt
     w = sqrt(V^2 - u^2)
     l = label.l
     J(n) = SpecialFunctions.besselj(n, u)
-    K(n) = SpecialFunctions.besselkx(abs(n), w)       # common exp(w) scale cancels
-    D = (J(l)^2 * K(l - 1) * K(l + 1) / K(l)^2 - J(l - 1) * J(l + 1)) / 2
+    kk = exp(_log_besselk(l - 1, w) + _log_besselk(l + 1, w) - 2_log_besselk(l, w))
+    D = (J(l)^2 * kk - J(l - 1) * J(l + 1)) / 2
     k0 = 2pi / wavelength
     core = _material_index_checked(material, wavelength)
     Delta = fiber.NA^2 / (2core^2)
@@ -478,9 +478,7 @@ function _lp_canonical_radial(fiber::StepIndex, label, r)
     u, rho = label.u, r / fiber.core_radius
     w = sqrt(V^2 - u^2)
     rho <= 1 && return SpecialFunctions.besselj(label.l, u * rho)
-    return SpecialFunctions.besselj(label.l, u) *
-           SpecialFunctions.besselkx(label.l, w * rho) /
-           SpecialFunctions.besselkx(label.l, w) * exp(-w * (rho - 1))
+    return SpecialFunctions.besselj(label.l, u) * _besselk_ratio(label.l, w * rho, label.l, w)
 end
 
 _lp_angular(label, phi) = label.parity == :axisymmetric ? 1.0 :
@@ -502,7 +500,7 @@ end
 # Polar product rule for step-index LP modes: Gauss-Legendre radii in the core
 # and in the evanescent cladding (cut where the slowest decay is e^-36), N_φ
 # uniform angles exact for the quartic angular products.
-function _step_polar_nodes(fiber::StepIndex, labels; radial_order::Integer=48,
+function _step_polar_nodes(fiber::StepIndex, labels; radial_order=nothing,
                            angular_points=nothing)
     V = 2pi * fiber.core_radius * fiber.NA / fiber.lambda0
     a = fiber.core_radius
@@ -510,6 +508,11 @@ function _step_polar_nodes(fiber::StepIndex, labels; radial_order::Integer=48,
     outer = a * (1 + 36 / (2wmin))
     lmax = maximum(label.l for label in labels)
     nphi = angular_points === nothing ? 4lmax + 4 : Int(angular_points)
+    # Quartic products of J_l(u r/a): about two points per radial oscillation
+    # beyond a floor (24 per segment gives 1e-15 at V ≈ 15).
+    umax = maximum(label.u for label in labels)
+    radial_order = radial_order === nothing ?
+                   clamp(ceil(Int, 16 + 1.2umax + lmax / 2), 24, 160) : Int(radial_order)
     radii, radial_weights = Float64[], Float64[]
     for (lo, hi) in ((0.0, a), (a, outer))
         r, w = _gauss_legendre_rule(radial_order, lo, hi)
@@ -585,4 +588,101 @@ function _weak_guidance_vector_modes(fiber, material, labels, fields, x, y, beta
     overlap = VectorNodalOverlap(_vector_values(scalar_values, U), weights; description)
     return (; U, labels=vector_labels, samples=vector_samples, delta0, overlap,
             fields=_vector_fields(fields, U), scalar_of)
+end
+
+# -- Sensitivities of the dispersion to the fiber design -----------------------
+
+# ∂β/∂p (m⁻¹ per unit of p) of one scalar mode at one wavelength.
+function _scalar_beta_derivative(fiber::GRIN, material, label, wavelength, parameter)
+    k0 = 2pi / wavelength
+    beta = _grin_beta(fiber, material, label, wavelength)
+    g1, a, NA = label.order + 1, fiber.core_radius, fiber.NA
+    parameter === :core_radius && return k0 * NA * g1 / (a^2 * beta)
+    parameter === :NA && return -k0 * g1 / (a * beta)
+    throw(ArgumentError("parameter must be :core_radius or :NA."))
+end
+
+function _scalar_beta_derivative(fiber::StepIndex, material, label, wavelength, parameter)
+    k0 = 2pi / wavelength
+    a, NA = fiber.core_radius, fiber.NA
+    V = k0 * a * NA
+    u = _tracked_step_root(label, V)
+    beta = _step_beta(fiber, material, label, wavelength)
+    # du/dV = -f_V / f_u on the characteristic f(u, V) = 0 (central differences).
+    h = 1e-6 * max(u, 1e-3)
+    f_u = (_step_characteristic(label.l, u + h, V) - _step_characteristic(label.l, u - h, V)) / 2h
+    hv = 1e-6 * V
+    f_V = (_step_characteristic(label.l, u, V + hv) - _step_characteristic(label.l, u, V - hv)) / 2hv
+    du_dV = -f_V / f_u
+    # β² = (k0 n_c)² - (u/a)².
+    parameter === :core_radius && return (u^2 / a^3 - (u / a^2) * du_dV * k0 * NA) / beta
+    parameter === :NA && return -(u / a^2) * du_dV * k0 * a / beta
+    throw(ArgumentError("parameter must be :core_radius or :NA."))
+end
+
+# ∂δβ/∂p of the first-order polarization correction, by central differences of
+# the closed forms (smooth in the parameters).
+function _vector_delta_beta_derivative(fiber, material, labels, vector_labels, wavelength,
+                                       parameter)
+    value = getproperty(fiber, parameter)
+    h = 1e-6 * value
+    shifted(x) = parameter === :core_radius ?
+        typeof(fiber)(fiber.lambda0, x, fiber.NA) : typeof(fiber)(fiber.lambda0, fiber.core_radius, x)
+    plus = _vector_delta_beta(shifted(value + h), material, labels, vector_labels, wavelength)
+    minus = _vector_delta_beta(shifted(value - h), material, labels, vector_labels, wavelength)
+    return (plus .- minus) ./ 2h
+end
+
+"""
+    beta_sensitivity(fiber, material, num_modes; parameter=:core_radius,
+                     polarization=:scalar, mode_basis=nothing, beta_order=5,
+                     dispersion_span=35.0, dispersion_samples=13, dispersion_fit_order=12)
+
+Derivative of the `TaylorBeta` coefficients that `compute_fiber_properties`
+returns with respect to the fiber `parameter` (`:core_radius` or `:NA`), for
+`GRIN` and `StepIndex` fibers (scalar or weak-guidance vector modes): an array
+shaped like `props.beta.coefficients` (ps^k/m per unit of the parameter). The
+scalar β derivatives are analytic (GRIN closed form, implicit derivative of the
+step-index characteristic equation); the Taylor fit is linear in the samples,
+so it carries them exactly. Combine with
+`get_parameter_gradients(adjoint).beta` for dJ/dparameter through β. For GRIN
+the overlap scales exactly as `k0 NA / a`, which `get_parameter_gradients(…).n2`
+covers: `dJ/dlnS = n2 · dJ/dn2`.
+"""
+function beta_sensitivity(fiber::Union{GRIN,StepIndex}, material, num_modes::Integer;
+                          parameter::Symbol=:core_radius, polarization=:scalar,
+                          mode_basis=nothing, beta_order::Integer=5,
+                          dispersion_span::Real=35.0,
+                          dispersion_samples::Integer=max(13, 2beta_order + 3),
+                          dispersion_fit_order::Integer=min(12, dispersion_samples - 1))
+    parameter in (:core_radius, :NA) || throw(ArgumentError(
+        "parameter must be :core_radius or :NA."))
+    vector = _normalize_polarization(polarization) === :vector
+    basis = fiber isa GRIN ? (mode_basis === nothing ? (vector ? :LP : :HG) : mode_basis) : :LP
+    scalar_modes = vector ? num_modes ÷ 2 : num_modes
+    labels = fiber isa GRIN ? (basis == :HG ? _grin_hg_labels(scalar_modes) :
+                               _grin_lp_labels(scalar_modes)) :
+                              _step_labels(fiber, scalar_modes)
+    offsets, omega0 = _dispersion_offsets(fiber.lambda0, beta_order, dispersion_span,
+                                          dispersion_samples)
+    derivative = zeros(length(offsets), length(labels))
+    for (k, offset) in enumerate(offsets), (m, label) in enumerate(labels)
+        wavelength = 2pi * _FIBER_C_M_PER_PS / (omega0 + offset)
+        derivative[k, m] = _scalar_beta_derivative(fiber, material, label, wavelength, parameter)
+    end
+    if vector
+        signs = ones(length(labels))                 # δβ does not depend on the signs
+        _, vector_labels = _weak_guidance_basis(labels, signs)
+        lp_index = Dict((l.l, l.m) => j for (j, l) in enumerate(labels))
+        scalar_of = [lp_index[v.lp] for v in vector_labels]
+        vector_derivative = similar(derivative, length(offsets), length(vector_labels))
+        for (k, offset) in enumerate(offsets)
+            wavelength = 2pi * _FIBER_C_M_PER_PS / (omega0 + offset)
+            vector_derivative[k, :] .= derivative[k, scalar_of] .+
+                _vector_delta_beta_derivative(fiber, material, labels, vector_labels,
+                                              wavelength, parameter)
+        end
+        derivative = vector_derivative
+    end
+    return _fit_taylor_beta(offsets, derivative, beta_order, dispersion_fit_order).coefficients
 end

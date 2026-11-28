@@ -969,14 +969,29 @@ cp_compress_mode_overlap(modes::FiberModeData; kwargs...) =
     cp_compress_mode_overlap(
         modes.fields, modes.x, modes.y; kwargs...)
 
+"""
+log K_l(x), robust where K_l overflows (high order, small argument near
+cutoff): there the small-argument form (l-1)! (2/x)^l / 2 (or -log(x/2) - γ for
+l = 0) is accurate to O(x²/l).
+"""
+function _log_besselk(l::Integer, x::Real)
+    try
+        return log(SpecialFunctions.besselkx(abs(l), x)) - x
+    catch err
+        err isa SpecialFunctions.AmosException || rethrow()
+        l == 0 && return log(-log(x / 2) - Base.MathConstants.eulergamma)
+        return SpecialFunctions.loggamma(abs(l)) + abs(l) * log(2 / x) - log(2)
+    end
+end
+
+# K_l(a) / K_m(b) without overflow.
+_besselk_ratio(l, a, m, b) = exp(_log_besselk(l, a) - _log_besselk(m, b))
+
 function _step_characteristic(l::Integer, u, V)
     u <= 0 && return SpecialFunctions.besselj(l, zero(u))
     u >= V && return -u * SpecialFunctions.besselj(l + 1, u)
     w = sqrt(max(V^2 - u^2, zero(V)))
-    # The common exp(-w) scale cancels in K_(l+1)(w) / K_l(w).
-    # Using the scaled functions prevents underflow for high-V fibers.
-    kl_scaled = SpecialFunctions.besselkx(l, w)
-    ratio = SpecialFunctions.besselkx(l + 1, w) / kl_scaled
+    ratio = _besselk_ratio(l + 1, w, l, w)
     return w * ratio * SpecialFunctions.besselj(l, u) -
            u * SpecialFunctions.besselj(l + 1, u)
 end
@@ -1087,7 +1102,6 @@ function _step_fields(fiber::StepIndex, labels, x, y)
         u = label.u
         w = sqrt(V^2 - u^2)
         boundary_value = SpecialFunctions.besselj(label.l, u)
-        boundary_k_scaled = SpecialFunctions.besselkx(label.l, w)
         for ix in eachindex(x), iy in eachindex(y)
             radius = hypot(x[ix], y[iy])
             angle = atan(y[iy], x[ix])
@@ -1095,9 +1109,7 @@ function _step_fields(fiber::StepIndex, labels, x, y)
             radial = if rho <= 1
                 SpecialFunctions.besselj(label.l, u * rho)
             else
-                boundary_value *
-                (SpecialFunctions.besselkx(label.l, w * rho) /
-                 boundary_k_scaled) * exp(-w * (rho - 1))
+                boundary_value * _besselk_ratio(label.l, w * rho, label.l, w)
             end
             angular = label.parity == :axisymmetric ? 1.0 :
                       label.parity == :cos ? cos(label.l * angle) :
@@ -1389,12 +1401,11 @@ vector modes: `num_modes` then counts vector modes, two per scalar LP mode,
 and must end on a complete LP group; `S` is a `VectorNodalOverlap`.
 
 `overlap_representation=:auto` (the default) evaluates the overlap exactly
-and picks the representation: dense `S` for up to 16 modes (or while `M³`
-stays below four times the node count of a sampled grid), and otherwise an
-exact `NodalOverlap` quadrature: Gauss-Hermite nodes for GRIN, a polar
-Gauss-Legendre rule for step-index LP modes, and the rectangle rule of the
-sampling grid for custom profiles (the same discrete integral as dense `S`).
-Dense is also avoided when `M⁴` values would exceed
+and picks the faster representation: dense `S` for up to 10 GRIN, 16
+step-index or 20 custom-profile modes, and otherwise an exact `NodalOverlap`
+quadrature (Gauss-Hermite nodes for GRIN, a polar Gauss-Legendre rule for
+step-index LP modes, the rectangle rule of the sampling grid for custom
+profiles, which is the same discrete integral as dense `S`). Dense is also avoided when `M⁴` values would exceed
 `overlap_max_tensor_bytes` (default half the memory). The choice is recorded
 in `config.overlap`. `:dense` and `:quadrature` force a representation.
 Set `overlap_representation=:quadrature_cp` to return an exact factorized
@@ -1606,17 +1617,16 @@ end
 
 
 # Automatic choice of an exact overlap representation (see the docstring of
-# compute_fiber_properties). Calibrated crossovers: dense wins up to about
-# 10–20 modes on the CPU; quadrature from about 50.
+# compute_fiber_properties), from measured RK4IP step costs on an M5 CPU
+# (Nt = 1024, AnisotropicRaman, 4 threads): dense pair-channel GEMMs 0.4, 1.7–2.0
+# and 5.3–6.0 ms per step at 3, 6 and 10 modes (growing as M⁴); the GRIN
+# Gauss-Hermite quadrature 1.3, 2.3 and 5.9 ms; the step-index polar rule
+# 13.5, 17 and 25 ms; the sampled-grid rule scales with its (large) node count.
 function _auto_overlap_representation(fiber, num_modes, max_tensor_bytes, precision)
     budget = max_tensor_bytes === nothing ? Sys.total_memory() ÷ 2 : max_tensor_bytes
     dense_fits = float(num_modes)^4 * sizeof(precision) <= budget
-    if fiber isa IndexProfile
-        nodes = length(fiber.x) * length(fiber.y)
-        return dense_fits && (num_modes <= 16 || float(num_modes)^3 <= 4nodes) ?
-               :dense : :quadrature
-    end
-    return dense_fits && num_modes <= 16 ? :dense : :quadrature
+    dense_limit = fiber isa GRIN ? 10 : fiber isa StepIndex ? 16 : 20
+    return dense_fits && num_modes <= dense_limit ? :dense : :quadrature
 end
 
 # Exact polar rule for step-index LP modes (analytic radial functions).

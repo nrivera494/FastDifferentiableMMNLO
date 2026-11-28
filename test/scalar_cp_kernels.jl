@@ -228,9 +228,10 @@ end
                                               quadrature_order=48)
         @test default_props.S.λ == expected.λ
         @test default_props.S.U == expected.U
-        @test compute_fiber_properties(fiber, Silica(), 3;
-            mode_basis=:HG, beta_order=3,
-            dispersion_span=8.0).config.overlap.quadrature_order == 48
+        # The automatic default for a few GRIN modes is the dense tensor.
+        auto = compute_fiber_properties(fiber, Silica(), 3;
+            mode_basis=:HG, beta_order=3, dispersion_span=8.0).config.overlap
+        @test auto.requested === :auto && auto.representation === :dense
         @test_throws ArgumentError compute_fiber_properties(fiber, Silica(), 6;
             mode_basis=:LP, beta_order=3, dispersion_span=8.0,
             overlap_representation=:analytic_quadrature_cp)
