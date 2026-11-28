@@ -288,18 +288,17 @@ _bath_active(::Nothing, rates) = false
 _bath_active(bath, rates) = any(>(0), rates)
 
 """
-Per-bin amplitude `sqrt(Q/2) / sqrt(w)` of the loss and gain noise injected at
-the end of the step [z0, z1] (unshifted order, zero where w = 0).
+Variance per photon bin that the loss and gain reservoirs add over [z0, z1],
+split for trapezoidal injection: `start` enters at z0 and is propagated
+through the step, `stop` enters at z1, and `start exp(∫(g - α)) + stop` is the
+exact linear covariance of the step. Injecting the two halves at both ends,
+rather than the whole step at z1, makes the injected noise second order in
+the step.
 """
-function _linear_bath_amplitude!(amplitude, parameters, model::QuantumNoiseModel,
-                                 weights, z0, z1)
+function _linear_bath_halves(parameters, model::QuantumNoiseModel, z0, z1)
     h = z1 - z0
     loss_on = _bath_active(model.loss, parameters.alpha)
     gain_on = _bath_active(model.gain, parameters.gain)
-    if !(loss_on || gain_on)
-        fill!(amplitude, 0)
-        return amplitude
-    end
     alpha0 = _mmgnlse_profile_slice(parameters.alpha, parameters, z0)
     gain0 = _mmgnlse_profile_slice(parameters.gain, parameters, z0)
     occupation = loss_on ? model.loss.occupation : 0.0
@@ -310,21 +309,47 @@ function _linear_bath_amplitude!(amplitude, parameters, model::QuantumNoiseModel
         rate = gain0 .- alpha0
         growth = @. ifelse(abs(rate * h) < 1e-8, h * (1 + rate * h / 2),
                            expm1(rate * h) / rate)
-        Q = density(alpha0, gain0) .* growth
-    else
-        alpha1 = _mmgnlse_profile_slice(parameters.alpha, parameters, z1)
-        gain1 = _mmgnlse_profile_slice(parameters.gain, parameters, z1)
-        net = _mmgnlse_profile_integral(parameters.gain, parameters, z0, z1) .-
-              _mmgnlse_profile_integral(parameters.alpha, parameters, z0, z1)
-        Q = (h / 2) .* (density(alpha0, gain0) .* exp.(net) .+ density(alpha1, gain1))
+        stop = density(alpha0, gain0) .* growth ./ 2
+        return stop .* exp.(-rate .* h), stop
     end
+    alpha1 = _mmgnlse_profile_slice(parameters.alpha, parameters, z1)
+    gain1 = _mmgnlse_profile_slice(parameters.gain, parameters, z1)
+    return (h / 2) .* density(alpha0, gain0), (h / 2) .* density(alpha1, gain1)
+end
+
+"""
+Per-bin amplitude `sqrt(Q/2) / sqrt(w)` (unshifted order, zero where w = 0) of
+the loss and gain noise injected at `plane` of the step grid `steps`: the stop
+half of the step ending there (if `stop`) plus the start half of the step
+beginning there (if `start`).
+"""
+function _linear_bath_amplitude!(amplitude, parameters, model::QuantumNoiseModel,
+                                 weights, steps, plane::Integer, start::Bool, stop::Bool)
+    variance = 0.0
+    if stop && plane > 1
+        variance = variance .+ last(_linear_bath_halves(parameters, model,
+                                                        steps[plane-1], steps[plane]))
+    end
+    if start && plane < length(steps)
+        variance = variance .+ first(_linear_bath_halves(parameters, model,
+                                                         steps[plane], steps[plane+1]))
+    end
+    Q = variance isa AbstractArray ? variance : reshape([variance], 1, 1, 1)
     nt = size(amplitude, 1)
     @inbounds for p in axes(amplitude, 3), m in axes(amplitude, 2), k in 1:nt
         w = weights[k]
-        q = Q[k, size(Q, 2) == 1 ? 1 : m, size(Q, 3) == 1 ? 1 : p]
+        q = Q[size(Q, 1) == 1 ? 1 : k, size(Q, 2) == 1 ? 1 : m, size(Q, 3) == 1 ? 1 : p]
         amplitude[k, m, p] = w > 0 && q > 0 ? sqrt(q / 2 / w) : 0.0
     end
     return amplitude
+end
+
+# Raman bath step at `plane`: half of each adjacent step, as for the linear baths.
+function _raman_plane_step(steps, plane::Integer, start::Bool, stop::Bool)
+    h = 0.0
+    stop && plane > 1 && (h += (steps[plane] - steps[plane-1]) / 2)
+    start && plane < length(steps) && (h += (steps[plane+1] - steps[plane]) / 2)
+    return h
 end
 
 function _inject_linear_noise!(field_w, amplitude, rng)

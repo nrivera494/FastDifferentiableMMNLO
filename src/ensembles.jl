@@ -5,22 +5,34 @@
 # threads or on scheduling. Workers own one RK4IP engine each (single-threaded
 # FFTW, BLAS and nodal kernels while trajectories run in parallel).
 
-"""Integrate `field_w` (spectral, overwritten) over `steps`, saving planes."""
+"""
+Integrate `field_w` (spectral, overwritten) over `steps`, saving planes.
+
+`inject(field_w, plane, start, stop)` adds noise at `plane` (an index into
+`steps`): the stop half of the step ending there and/or the start half of the
+step beginning there. Saved planes see only the noise generated before them.
+"""
 function _engine_integrate!(saved_fields, field_w, next_w, engine::_RK4IPEngine,
-                            steps, saved; save_initial::Bool=true, after_step=nothing)
+                            steps, saved; save_initial::Bool=true, inject=nothing)
     length_m = Float64(engine.parameters.length)
     tolerance = 32eps(Float64) * max(1.0, length_m)
+    nplanes = length(steps)
     # Plane 1 is the initial field; the caller may have stored it already.
     save_initial && (@views saved_fields[:, :, :, 1] .= fft(field_w, 1))
+    inject === nothing || nplanes < 2 || inject(field_w, 1, true, false)
     save_index = 2
-    for index in 1:length(steps)-1
+    for index in 1:nplanes-1
         z0, z1 = steps[index], steps[index + 1]
         _engine_step!(next_w, field_w, engine, z0, z1)
         field_w .= next_w
-        after_step === nothing || after_step(field_w, z0, z1)
-        if save_index <= length(saved) && abs(z1 - saved[save_index]) <= tolerance
+        plane = index + 1
+        saving = save_index <= length(saved) && abs(z1 - saved[save_index]) <= tolerance
+        inject === nothing ||
+            inject(field_w, plane, !saving && plane < nplanes, true)
+        if saving
             @views saved_fields[:, :, :, save_index] .= fft(field_w, 1)
             save_index += 1
+            inject === nothing || plane == nplanes || inject(field_w, plane, true, false)
         end
     end
     save_index == length(saved) + 1 || error("Not every requested plane was saved.")
@@ -200,35 +212,43 @@ function _ensemble_worker!(context, engine::_RK4IPEngine{T}, worker::Int) where 
     traj_fields = Array{Complex{T}}(undef, nt, nm, np, length(context.saved))
     delta_b = zeros(ComplexF64, nt, nm, np)
     amplitude = zeros(Float64, nt, nm, np)
-    cached_step = Ref(NaN)
+    cache = Dict{NTuple{4,Float64},Array{Float64,3}}()
     constant = size(context.parameters.alpha, 4) == 1 &&
                size(context.parameters.gain, 4) == 1
     linear_on = _bath_active(context.model.loss, context.parameters.alpha) ||
                 _bath_active(context.model.gain, context.parameters.gain)
     bath = context.raman_on ?
            _RamanBathWorkspace(context.parameters, context.model.raman, T) : nothing
+    steps = context.steps
     for trajectory in worker:context.nworkers:context.ntraj
         rng = _trajectory_rng(context.master, trajectory)
         _sample_trajectory_noise!(delta_b, context.fano, context.weights, rng)
         noisy = _mmgnlse_add_photon_noise(context.mean_field, delta_b, context.weights)
         field_w .= ifft(Complex{T}.(noisy), 1)
-        inject! = !context.distributed ? nothing : function (state, z0, z1)
-            h = Float64(z1 - z0)
+        inject! = !context.distributed ? nothing : function (state, plane, start, stop)
             if linear_on
-                if !(constant && cached_step[] == h)
+                before = stop && plane > 1 ? steps[plane] - steps[plane-1] : 0.0
+                after = start && plane < length(steps) ? steps[plane+1] - steps[plane] : 0.0
+                key = (before, after, Float64(start), Float64(stop))
+                local_amplitude = constant ? get(cache, key, nothing) : nothing
+                if local_amplitude === nothing
                     _linear_bath_amplitude!(amplitude, context.parameters, context.model,
-                                            context.raw_weights, z0, z1)
-                    cached_step[] = constant ? h : NaN
+                                            context.raw_weights, steps, plane, start, stop)
+                    constant && (cache[key] = copy(amplitude))
+                    local_amplitude = amplitude
                 end
-                _inject_linear_noise!(state, amplitude, rng)
+                _inject_linear_noise!(state, local_amplitude, rng)
             end
             if bath !== nothing
-                _sample_raman_bath!(bath, context.parameters, h, rng)
-                _raman_cayley!(state, bath, engine.cache.nonlinear_prefactor)
+                h = _raman_plane_step(steps, plane, start, stop)
+                if h > 0
+                    _sample_raman_bath!(bath, context.parameters, h, rng)
+                    _raman_cayley!(state, bath, engine.cache.nonlinear_prefactor)
+                end
             end
         end
-        _engine_integrate!(traj_fields, field_w, next_w, engine, context.steps,
-                           context.saved; after_step=inject!)
+        _engine_integrate!(traj_fields, field_w, next_w, engine, steps,
+                           context.saved; inject=inject!)
         _ensemble_record!(context, trajectory, traj_fields, delta_b)
     end
     return nothing

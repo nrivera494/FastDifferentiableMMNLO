@@ -24,6 +24,7 @@ include("nodal.jl")
 include("nodal_stream.jl")
 include("noise_raman.jl")
 include("ensembles.jl")
+include("quantum_covariance.jl")
 include("mmgnlse_bend.jl")
 include("experimental_full_field.jl")
 include("mmgnlse_vjp.jl")
@@ -33,6 +34,7 @@ include("pulses.jl")
 include("observable_types.jl")
 include("mmgnlse_observables.jl")
 include("mmgnlse_autodiff.jl")
+include("detection.jl")
 
 export TimeGrid,
        DegreesOfFreedom,
@@ -144,6 +146,11 @@ export TimeGrid,
        LossBath,
        GainBath,
        RamanBath,
+       quantum_covariance,
+       QuantumCovariance,
+       HomodyneQuadrature,
+       photon_statistics,
+       apply_detection,
        gaussian_pulse,
        get_temporal_field,
        get_spectral_field,

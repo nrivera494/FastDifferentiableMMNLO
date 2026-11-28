@@ -702,3 +702,33 @@ function modal_energy(solution::MMGNLSESolution; z=:final,
              solution.parameters.domain.time_grid.dt ./ 1e3
     return sum_polarizations ? vec(sum(energy; dims=2)) : energy
 end
+
+function _homodyne_oscillator(observable::HomodyneQuadrature, target)
+    L = observable.local_oscillator
+    L isa AbstractArray{<:Number} && 1 <= ndims(L) <= 3 || throw(ArgumentError(
+        "local_oscillator must be a numeric array with at most three axes."))
+    L = reshape(ComplexF64.(Array(L)), size(L)..., ntuple(_ -> 1, 3 - ndims(L))...)
+    for axis in 1:3
+        size(L, axis) in (1, target[axis]) || throw(DimensionMismatch(
+            "local_oscillator axis $axis has size $(size(L, axis)); expected 1 or " *
+            "$(target[axis])."))
+    end
+    result = zeros(ComplexF64, target)
+    result .= L
+    return result
+end
+
+function value(observable::HomodyneQuadrature, solution::MMGNLSESolution; z=:final)
+    spectrum = get_spectral_field(solution; z=z)
+    L = _homodyne_oscillator(observable, size(spectrum))
+    weights = reshape(sqrt.(_mmgnlse_photon_weights(solution.parameters)), :, 1, 1)
+    return real(cis(-observable.phase) * sum(conj.(L) .* weights .* spectrum))
+end
+
+function terminal_condition(observable::HomodyneQuadrature, solution::MMGNLSESolution;
+                            z=:final)
+    target = parameter_field_shape(solution.parameters)
+    L = _homodyne_oscillator(observable, target)
+    weights = reshape(sqrt.(_mmgnlse_photon_weights(solution.parameters)), :, 1, 1)
+    return (cis(observable.phase) / 2) .* L .* weights
+end

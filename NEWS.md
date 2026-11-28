@@ -55,6 +55,13 @@ Every correction that changes numbers relative to v0 is listed under
   (it was `noise.photon_noise`, which takes gigabytes for large ensembles).
   Seeded ensembles therefore give different, equally valid samples than in
   v0.
+- **Distributed noise is injected trapezoidally.** Each step's loss, gain and
+  Raman noise is split between its two ends (half at the start, propagated
+  through the step, half at the end) instead of entering all at the end.
+  End-of-step injection had a first-order error in `dz`, concentrated at the
+  fiber ends (1 % at 100 steps in the Kerr-squeezing test); the split is second
+  order at the same cost. Saved planes see only the noise generated before
+  them.
 
 ### Fixed
 
@@ -151,7 +158,34 @@ Every correction that changes numbers relative to v0 is listed under
 
   The Raman bath reproduces the overlap tensor (1e-12 / 1e-10), conserves
   photon number per step (< 1e-9) and reduces to the scalar spectrum for one
-  mode.
+  mode. Spontaneous Raman scattering from a CW pump into an empty second mode
+  matches `(n_th + 1)(exp(ρL) − 1)` (Stokes) and `n_th (1 − exp(−ρL))`
+  (anti-Stokes) at 0 K and 300 K.
+
+- **Linearized quantum covariance**, `quantum_covariance(observables,
+  forward; noise_model, efficiency, by_step)`. One discrete adjoint per
+  observable (sharing the checkpointed forward replay) contracts every source
+  of the noise model (input, loss, gain, multimode Raman, detector vacuum)
+  at the planes where the ensemble injects it, so it is the bright-field limit
+  of `solve_mmgnlse_stochastic` with the same step. Returns a
+  `QuantumCovariance` with the total, the split by source and, with
+  `by_step=true`, the per-plane variance budget. Covariances accumulate in
+  Float64 for Float32 forward solutions. Tests:
+  - exact linear channels (loss, gain with `nsp`, thermal bath) to 1e-12;
+  - CW Kerr squeezing with loss against the closed form (eq. 27 of the design
+    notes) to 1e-5, converging at second order in `dz`;
+  - the Raman contraction equals the injection map increment by increment
+    (1e-10) for one and two polarizations;
+  - dense and nodal overlaps agree (1e-8); Float32 agrees to 2e-3;
+  - 6,000–12,000-trajectory ensembles (Kerr with loss; Kerr, Raman and loss in
+    two modes) agree within five standard errors.
+- **`HomodyneQuadrature(local_oscillator; phase)`** observable,
+  `Re(exp(−iφ) Σ conj(L) B)` in photon units (vacuum variance 1/4).
+- **Detection.** `photon_statistics(ensemble, filters...; efficiency)` gives
+  normally ordered photon-count means and covariances from a Wigner ensemble,
+  including detector partition noise, with batch standard errors.
+  `apply_detection(ensemble, efficiency)` passes stored fields through a lossy
+  detector with fresh vacuum.
 
 ### Added (previously only on unpublished branches)
 

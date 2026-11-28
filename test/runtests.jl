@@ -13,4 +13,5 @@ using PulsePropagation
     include("nodal_stream.jl")
     include("ensembles.jl")
     include("quantum_noise.jl")
+    include("quantum_covariance.jl")
 end

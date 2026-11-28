@@ -46,3 +46,18 @@ TemporalCentroid(; modes=:all) =
     TemporalMoment(; order=1, center=0.0, normalized=true, modes=modes)
 SpectralCentroid(; modes=:all) =
     SpectralMoment(; order=1, center=0.0, normalized=true, modes=modes)
+
+"""
+    HomodyneQuadrature(local_oscillator; phase=0.0)
+
+Quadrature `X = Re(exp(-i phase) Σ conj(L) B)` of the photon-normalized
+spectrum `B = sqrt(w) Aω` against a complex local oscillator `L` in public
+frequency order, broadcastable to (frequency, mode, polarization). For a
+unit-norm `L`, vacuum gives `Var X = 1/4`.
+"""
+struct HomodyneQuadrature{L} <: AbstractObservable
+    local_oscillator::L
+    phase::Float64
+end
+HomodyneQuadrature(local_oscillator; phase=0.0) =
+    HomodyneQuadrature(local_oscillator, Float64(phase))
