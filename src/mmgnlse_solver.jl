@@ -422,24 +422,57 @@ function _mmgnlse_profile_integral(profile::AbstractArray{<:Real,4}, parameters,
     return result
 end
 
-function _mmgnlse_raman_kernels(parameters)
+function _mmgnlse_raman_kernels(parameters, ::Type{T}=Float64) where {T<:AbstractFloat}
     nt, _, _ = _mmgnlse_public_shape(parameters)
     parameters.raman isa NoRaman &&
-        return (ha=ComplexF64[], hb=ComplexF64[], fraction=0.0)
+        return (ha=Complex{T}[], hb=Complex{T}[], fraction=zero(T))
     nt > 1 || throw(ArgumentError("Raman response requires a temporal grid."))
     dt = parameters.domain.time_grid.dt
     lag = dt .* collect(0:nt-1)
     response = raman_response(parameters.raman, lag)
-    ha = ComplexF64.(ifft(response.ha, 1) .* (nt * dt))
-    hb = ComplexF64.(ifft(response.hb, 1) .* (nt * dt))
-    return (ha=ha, hb=hb, fraction=Float64(raman_fraction(parameters.raman)))
+    ha = Complex{T}.(ifft(response.ha, 1) .* (nt * dt))
+    hb = Complex{T}.(ifft(response.hb, 1) .* (nt * dt))
+    return (ha=ha, hb=hb, fraction=T(raman_fraction(parameters.raman)))
+end
+
+# Working precision of the solver: :float64 or :float32 for state, operators
+# and the overlap. :mixed (CUDA only) keeps a Float64 state.
+function _mmgnlse_precision_type(precision::Symbol)
+    precision === :float64 && return Float64
+    precision === :float32 && return Float32
+    throw(ArgumentError(
+        "precision must be :float64 or :float32 here; got $(repr(precision))."))
+end
+_mmgnlse_precision_symbol(::Type{Float64}) = :float64
+_mmgnlse_precision_symbol(::Type{Float32}) = :float32
+_mmgnlse_cache_precision(cache) = get(cache, :precision, Float64)
+_mmgnlse_cache_overlap(cache, parameters) = get(cache, :overlap, parameters.S)
+
+_mmgnlse_eltype_in(::Type{<:Real}, ::Type{T}) where {T} = T
+_mmgnlse_eltype_in(::Type{<:Complex}, ::Type{T}) where {T} = Complex{T}
+
+# The overlap in working precision; Float64 returns it unchanged.
+_mmgnlse_overlap_in(overlap, ::Type{T}) where {T} =
+    T === Float64 ? overlap : _mmgnlse_converted_overlap(overlap, T)
+_mmgnlse_converted_overlap(overlap::SpatialOverlap, ::Type{T}) where {T} =
+    SpatialOverlap(_mmgnlse_eltype_in(eltype(overlap.values), T).(overlap.values))
+_mmgnlse_converted_overlap(overlap::ComponentOverlap, ::Type{T}) where {T} =
+    ComponentOverlap(_mmgnlse_eltype_in(eltype(overlap.values), T).(overlap.values))
+function _mmgnlse_converted_overlap(overlap::MMGNLSECPDecomposition,
+                                    ::Type{T}) where {T}
+    TW = _mmgnlse_eltype_in(eltype(overlap.λ), T)
+    TF = _mmgnlse_eltype_in(eltype(overlap.U[1]), T)
+    return MMGNLSECPDecomposition{TW,TF}(
+        TW.(overlap.λ), map(factor -> TF.(factor), overlap.U),
+        overlap.metadata, overlap.relative_error, overlap.seed,
+        overlap.iterations, overlap.converged, overlap.zero_tensor)
 end
 
 _mmgnlse_overlap_iszero(overlap::SpatialOverlap) = all(iszero, overlap.values)
 _mmgnlse_overlap_iszero(overlap::ComponentOverlap) = all(iszero, overlap.values)
 _mmgnlse_overlap_iszero(overlap::MMGNLSECPDecomposition) = cp_iszero(overlap)
 
-function _mmgnlse_solver_cache(parameters)
+function _mmgnlse_solver_cache(parameters, ::Type{T}=Float64) where {T<:AbstractFloat}
     nt, nm, np = _mmgnlse_public_shape(parameters)
     omega = _mmgnlse_raw_omega(parameters)
     beta_operator = _mmgnlse_beta_array(parameters.beta, nt, nm, np, omega)
@@ -449,12 +482,13 @@ function _mmgnlse_solver_cache(parameters)
                       omega .+ parameters.omega0 :
                       fill(parameters.omega0, nt)
     nonlinear_prefactor = reshape(
-        ComplexF64.(1im .* parameters.n2 .* nonlinear_omega ./
-                   c_m_per_ps .* damp), nt, 1, 1)
+        Complex{T}.(1im .* parameters.n2 .* nonlinear_omega ./
+                    c_m_per_ps .* damp), nt, 1, 1)
     nonlinear_active = any(!iszero, nonlinear_prefactor) &&
                        !_mmgnlse_overlap_iszero(parameters.S)
     return (; omega, beta_operator, nonlinear_prefactor, nonlinear_active,
-            raman=_mmgnlse_raman_kernels(parameters))
+            raman=_mmgnlse_raman_kernels(parameters, T), precision=T,
+            overlap=_mmgnlse_overlap_in(parameters.S, T))
 end
 
 function _mmgnlse_linear_operator(parameters, z, cache)
@@ -468,19 +502,21 @@ function _mmgnlse_linear_propagator(parameters, z0, z1, cache)
     gain_integral = _mmgnlse_profile_integral(parameters.gain, parameters, z0, z1)
     exponent = cache.beta_operator .* (z1 - z0) .+
                (gain_integral .- alpha_integral) ./ 2
-    return exp.(exponent)
+    T = _mmgnlse_cache_precision(cache)
+    return T === Float64 ? exp.(exponent) : Complex{T}.(exp.(exponent))
 end
 
 function _mmgnlse_filter_raman(channels, kernel)
-    isempty(kernel) && return zeros(ComplexF64, size(channels))
-    all(iszero, kernel) && return zeros(ComplexF64, size(channels))
+    T = complex(float(promote_type(eltype(channels), eltype(kernel))))
+    isempty(kernel) && return zeros(T, size(channels))
+    all(iszero, kernel) && return zeros(T, size(channels))
     return fft(reshape(kernel, :, ntuple(_ -> 1, ndims(channels) - 1)...) .*
                ifft(channels, 1), 1)
 end
 
 function _mmgnlse_dense_spatial_raman(field_t, S, ha, hb)
     nt, nm, np = size(field_t)
-    T = promote_type(eltype(field_t), eltype(S), ComplexF64)
+    T = complex(float(promote_type(eltype(field_t), eltype(S))))
     out = zeros(T, nt, nm, np)
     if np == 1
         kernel = ha .+ hb
@@ -576,7 +612,7 @@ function _mmgnlse_delayed_cubic(field_t, overlap::ComponentOverlap, kernels)
     nc = nm * npol
     size(S) == (nc, nc, nc, nc) || throw(DimensionMismatch(
         "The component tensor and flattened field dimensions do not match."))
-    T = promote_type(eltype(field_t), eltype(S), ComplexF64)
+    T = complex(float(promote_type(eltype(field_t), eltype(S))))
     pair = Array{T}(undef, nt, nc, nc)
     kernel = kernels.ha .+ kernels.hb
     @inbounds for i4 in 1:nc, i3 in 1:nc
@@ -592,14 +628,15 @@ function _mmgnlse_delayed_cubic(field_t, overlap::ComponentOverlap, kernels)
 end
 
 function _mmgnlse_nonlinear_spectral(field_w, parameters, cache)
-    !cache.nonlinear_active && return zeros(ComplexF64, size(field_w))
+    !cache.nonlinear_active && return zeros(eltype(field_w), size(field_w))
     field_t = fft(field_w, 1)
-    instantaneous = _mmgnlse_instantaneous_cubic(field_t, parameters.S)
+    overlap = _mmgnlse_cache_overlap(cache, parameters)
+    instantaneous = _mmgnlse_instantaneous_cubic(field_t, overlap)
     fraction = cache.raman.fraction
     cubic = if iszero(fraction)
         instantaneous
     else
-        delayed = _mmgnlse_delayed_cubic(field_t, parameters.S, cache.raman)
+        delayed = _mmgnlse_delayed_cubic(field_t, overlap, cache.raman)
         (1 - fraction) .* instantaneous .+ fraction .* delayed
     end
     return cache.nonlinear_prefactor .* ifft(cubic, 1)
@@ -623,7 +660,7 @@ end
 function _mmgnlse_rk4ip_step(field_w, parameters, z0, z1, cache)
     !cache.nonlinear_active && return (
         _mmgnlse_linear_propagator(parameters, z0, z1, cache) .* field_w)
-    step = z1 - z0
+    step = _mmgnlse_cache_precision(cache)(z1 - z0)
     midpoint = (z0 + z1) / 2
     to_midpoint = _mmgnlse_linear_propagator(parameters, z0, midpoint, cache)
     from_midpoint = _mmgnlse_linear_propagator(parameters, midpoint, z1, cache)
@@ -806,18 +843,20 @@ function _mmgnlse_solve_rk4ip_scalar_cp(
                workspace=workspace))
 end
 
-function _mmgnlse_solve_rk4ip(initial_field, parameters, dz, saveat)
-    cache = _mmgnlse_solver_cache(parameters)
-    if _mmgnlse_use_scalar_cp_fast_path(parameters, initial_field)
+function _mmgnlse_solve_rk4ip(initial_field, parameters, dz, saveat,
+                              ::Type{T}=Float64) where {T<:AbstractFloat}
+    cache = _mmgnlse_solver_cache(parameters, T)
+    # The dedicated scalar CP kernels are Float64 for now.
+    if T === Float64 && _mmgnlse_use_scalar_cp_fast_path(parameters, initial_field)
         return _mmgnlse_solve_rk4ip_scalar_cp(
             initial_field, parameters, dz, saveat, cache)
     end
     targets, save_every_step = _mmgnlse_save_targets(parameters.length, saveat)
     steps, saved = _mmgnlse_step_grid(parameters.length, dz, targets, save_every_step)
     nt, nm, np = size(initial_field)
-    fields = Array{ComplexF64}(undef, nt, nm, np, length(saved))
+    fields = Array{Complex{T}}(undef, nt, nm, np, length(saved))
     fields[:, :, :, 1] .= initial_field
-    field_w = ifft(initial_field, 1)
+    field_w = ifft(Complex{T}.(initial_field), 1)
     save_index = 2
     tolerance = 32eps(Float64) * max(1.0, Float64(parameters.length))
     for index in 1:length(steps)-1
@@ -831,7 +870,8 @@ function _mmgnlse_solve_rk4ip(initial_field, parameters, dz, saveat)
     save_index == length(saved) + 1 || error("Not every requested plane was saved.")
     return MMGNLSESolution(; z=Float64.(saved), fields,
         parameters, initial_field=copy(initial_field), dz=Float64(dz),
-        method=RK4IP(), cache=(; integration_z=Float64.(steps), core=cache))
+        method=RK4IP(), cache=(; integration_z=Float64.(steps), core=cache,
+                               precision=_mmgnlse_precision_symbol(T)))
 end
 
 function _mmgnlse_solve_tsit5(initial_field, parameters, dz, saveat, method)
@@ -934,9 +974,11 @@ function solve_mmgnlse(initial_field, parameters::MMGNLSEParameters, dz;
         return _mmgnlse_solve_cuda_bend(field, parameters, step; bend, saveat,
                                         device, synchronize, backend=selected_backend)
     end
-    precision in (:float64, :mixed) || throw(ArgumentError(
-        "precision must be :float64 or :mixed; got $(repr(precision))."))
+    precision in (:float64, :float32, :mixed) || throw(ArgumentError(
+        "precision must be :float64, :float32 or :mixed; got $(repr(precision))."))
     selected_backend = _mmgnlse_validate_solver_backend(backend, parameters)
+    selected_backend === :cpu || precision !== :float32 || throw(ArgumentError(
+        "precision=:float32 is CPU-only for now; CUDA accepts :float64 or :mixed."))
     if selected_backend in (:cuda, :cuda_cp_optimized, :cuda_optimized,
                             :cuda_cp_symmetric_experimental)
         return _mmgnlse_solve_cuda(
@@ -947,13 +989,16 @@ function solve_mmgnlse(initial_field, parameters::MMGNLSEParameters, dz;
             dzmin=Float64(dzmin), dzmax=Float64(dzmax),
             maxiters=Int(maxiters))
     end
-    precision === :float64 || throw(ArgumentError(
+    precision === :mixed && throw(ArgumentError(
         "precision=:mixed is supported only by the forward CUDA RK4IP path."))
     adaptive && throw(ArgumentError(
         "adaptive RK4IP is supported only by the forward CUDA RK4IP path."))
     if method isa RK4IP
-        return _mmgnlse_solve_rk4ip(field, parameters, step, saveat)
+        return _mmgnlse_solve_rk4ip(field, parameters, step, saveat,
+                                    _mmgnlse_precision_type(precision))
     elseif nameof(typeof(method)) == :Tsit5
+        precision === :float64 || throw(ArgumentError(
+            "Tsit5() runs in Float64 only; use RK4IP() for precision=:float32."))
         return _mmgnlse_solve_tsit5(field, parameters, step, saveat, method)
     end
     throw(ArgumentError("Forward method must be RK4IP() or fixed-step Tsit5()."))

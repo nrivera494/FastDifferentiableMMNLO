@@ -49,6 +49,20 @@ Every correction that changes numbers relative to v0 is listed under
   anisotropic-Raman branch. It now raises an `ArgumentError` pointing to
   `solve_mmgnlse`.
 
+### Added
+
+- **Single precision on the CPU.** `solve_mmgnlse(...; precision=:float32)`
+  runs the RK4IP forward solve in Float32 (state, operators and overlap).
+  The discrete adjoint replays such a solution in Float32; with
+  `initial_field`, pass `precision`.
+  - On the regression fixtures (dense, general and tied CP, polarized,
+    loss/gain, three Raman models), fields and adjoint gradients agree with
+    Float64 to 2–6e-7.
+  - The Float32 gradient matches a Float64 finite difference to 1e-4.
+  - Not yet in Float32: CUDA (`:mixed` remains), Tsit5, the continuous
+    adjoint, bends, and the dedicated scalar CP kernels. Float32 CP runs use
+    the general CP path until the fast kernels become precision-generic.
+
 ### Added (previously only on unpublished branches)
 
 - Macrobend coupling `Q(z, ω)` (`BendCoupling`, `Macrobend`, curvature

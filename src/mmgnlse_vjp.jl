@@ -50,8 +50,9 @@ function _mmgnlse_vjp_nonlinear(field_t::AbstractArray{<:Complex,3},
 
     field = Array(field_t)
     cotangent = Array(lambda_t)
-    result = zeros(ComplexF64, size(field))
+    result = zeros(complex(float(eltype(field))), size(field))
     all(iszero, cache.nonlinear_prefactor) && return result
+    overlap = _mmgnlse_cache_overlap(cache, parameters)
 
     # Pull the temporal cotangent through
     # fft(prefactor .* ifft(cubic(A))).
@@ -60,11 +61,11 @@ function _mmgnlse_vjp_nonlinear(field_t::AbstractArray{<:Complex,3},
     fraction = cache.raman.fraction
     if fraction != 1
         result .+= _mmgnlse_vjp_instantaneous(
-            field, (1 - fraction) .* cubic_cotangent, parameters.S)
+            field, (1 - fraction) .* cubic_cotangent, overlap)
     end
     if !iszero(fraction)
         result .+= _mmgnlse_vjp_delayed(
-            field, fraction .* cubic_cotangent, parameters.S, cache.raman)
+            field, fraction .* cubic_cotangent, overlap, cache.raman)
     end
     return result
 end
@@ -95,8 +96,8 @@ end
 function _mmgnlse_vjp_instantaneous(field, cotangent,
                                      overlap::SpatialOverlap)
     nt, nm, npol = size(field)
-    T = promote_type(eltype(field), eltype(cotangent),
-                     eltype(overlap.values), ComplexF64)
+    T = complex(float(promote_type(eltype(field), eltype(cotangent),
+                     eltype(overlap.values))))
     out = zeros(T, nt, nm, npol)
     if npol == 1
         _mmgnlse_dense_cubic_term_vjp!(
@@ -126,7 +127,7 @@ function _mmgnlse_dense_component_vjp(field::AbstractMatrix,
     nt, nc = size(field)
     size(S) == (nc, nc, nc, nc) || throw(DimensionMismatch(
         "The component tensor and flattened field dimensions do not match."))
-    T = promote_type(eltype(field), eltype(cotangent), eltype(S), ComplexF64)
+    T = complex(float(promote_type(eltype(field), eltype(cotangent), eltype(S))))
     out = zeros(T, nt, nc)
     @inbounds for t in 1:nt, i1 in 1:nc, i2 in 1:nc, i3 in 1:nc, i4 in 1:nc
         s = S[i1, i2, i3, i4]
@@ -159,8 +160,8 @@ function _mmgnlse_cp_generic_instantaneous_vjp(field::AbstractMatrix,
                                                  cp::MMGNLSECPDecomposition)
     nt, nc = size(field)
     U1, U2, U3, U4 = cp.U
-    T = promote_type(eltype(field), eltype(cotangent), eltype(cp.λ),
-                     map(eltype, cp.U)..., ComplexF64)
+    T = complex(float(promote_type(eltype(field), eltype(cotangent), eltype(cp.λ),
+                     map(eltype, cp.U)...)))
     cp_iszero(cp) && return zeros(T, nt, nc)
 
     B2 = field * U2
@@ -199,8 +200,8 @@ end
 function _mmgnlse_cp_spatial_instantaneous_vjp(field, cotangent, cp)
     nt, nm, npol = size(field)
     _validate_spatial_cp(cp, nm)
-    T = promote_type(eltype(field), eltype(cotangent), eltype(cp.λ),
-                     map(eltype, cp.U)..., ComplexF64)
+    T = complex(float(promote_type(eltype(field), eltype(cotangent), eltype(cp.λ),
+                     map(eltype, cp.U)...)))
     out = zeros(T, nt, nm, npol)
     cp_iszero(cp) && return out
 
@@ -258,8 +259,9 @@ end
 # -- Raman contractions -----------------------------------------------------
 
 function _mmgnlse_filter_raman_adjoint(channels, kernel)
-    isempty(kernel) && return zeros(ComplexF64, size(channels))
-    all(iszero, kernel) && return zeros(ComplexF64, size(channels))
+    T = complex(float(promote_type(eltype(channels), eltype(kernel))))
+    isempty(kernel) && return zeros(T, size(channels))
+    all(iszero, kernel) && return zeros(T, size(channels))
     shaped_kernel = reshape(conj.(kernel), :,
                             ntuple(_ -> 1, ndims(channels) - 1)...)
     return fft(shaped_kernel .* ifft(channels, 1), 1)
@@ -271,7 +273,7 @@ function _mmgnlse_dense_delayed_term_vjp!(out, field, cotangent, S,
                                            coefficient)
     all(iszero, kernel) && return out
     nt, nm, _ = size(field)
-    T = promote_type(eltype(out), eltype(kernel), eltype(S), ComplexF64)
+    T = complex(float(promote_type(eltype(out), eltype(kernel), eltype(S))))
 
     pair = Array{T}(undef, nt, nm, nm)
     @inbounds for t in 1:nt, i3 in 1:nm, i4 in 1:nm
@@ -304,8 +306,8 @@ function _mmgnlse_dense_component_delayed_vjp(field::AbstractMatrix,
         "The flattened component field and cotangent must have matching shapes."))
     size(S) == (nc, nc, nc, nc) || throw(DimensionMismatch(
         "The component tensor and flattened field dimensions do not match."))
-    T = promote_type(eltype(field), eltype(cotangent), eltype(S),
-                     eltype(kernel), ComplexF64)
+    T = complex(float(promote_type(eltype(field), eltype(cotangent), eltype(S),
+                     eltype(kernel))))
     out = zeros(T, nt, nc)
     all(iszero, kernel) && return out
 
@@ -336,8 +338,8 @@ end
 function _mmgnlse_vjp_delayed(field, cotangent, overlap::SpatialOverlap,
                                kernels)
     nt, nm, npol = size(field)
-    T = promote_type(eltype(field), eltype(cotangent),
-                     eltype(overlap.values), ComplexF64)
+    T = complex(float(promote_type(eltype(field), eltype(cotangent),
+                     eltype(overlap.values))))
     out = zeros(T, nt, nm, npol)
     S = overlap.values
     if npol == 1
@@ -409,8 +411,8 @@ function _mmgnlse_cp_component_delayed_vjp(field::AbstractMatrix,
         "This contraction requires a component CP decomposition."))
     cp.metadata.source_size == (nc, nc, nc, nc) || throw(DimensionMismatch(
         "Field and component CP dimensions do not match."))
-    T = promote_type(eltype(field), eltype(cotangent), eltype(cp.λ),
-                     map(eltype, cp.U)..., eltype(kernel), ComplexF64)
+    T = complex(float(promote_type(eltype(field), eltype(cotangent), eltype(cp.λ),
+                     map(eltype, cp.U)..., eltype(kernel))))
     (cp_iszero(cp) || all(iszero, kernel)) && return zeros(T, nt, nc)
 
     U1, U2, U3, U4 = cp.U
@@ -449,8 +451,8 @@ function _mmgnlse_vjp_delayed(field, cotangent,
     end
     nt, nm, npol = size(field)
     _validate_spatial_cp(cp, nm)
-    T = promote_type(eltype(field), eltype(cotangent), eltype(cp.λ),
-                     map(eltype, cp.U)..., ComplexF64)
+    T = complex(float(promote_type(eltype(field), eltype(cotangent), eltype(cp.λ),
+                     map(eltype, cp.U)...)))
     out = zeros(T, nt, nm, npol)
     cp_iszero(cp) && return out
 

@@ -1773,7 +1773,7 @@ function dense_spatial_isotropic_cubic(A::AbstractArray{<:Number,3},
     npol in (1, 2) || throw(DimensionMismatch("Polarization dimension must be one or two."))
     size(S) == (nm, nm, nm, nm) ||
         throw(DimensionMismatch("S must have size ($nm, $nm, $nm, $nm)."))
-    T = promote_type(eltype(A), eltype(S), Float64)
+    T = float(promote_type(eltype(A), eltype(S)))
     out = zeros(T, nt, nm, npol)
     c23 = T(2) / T(3)
     c13 = T(1) / T(3)
@@ -1884,7 +1884,7 @@ function isotropic_component_tensor(S::AbstractArray{<:Number,4};
     npol = Int(npolarizations)
     npol in (1, 2) || throw(ArgumentError("npolarizations must be one or two."))
     npol == 1 && return copy(S)
-    T = promote_type(eltype(S), Float64)
+    T = float(eltype(S))
     out = zeros(T, 2nm, 2nm, 2nm, 2nm)
     c23 = T(2) / T(3)
     c13 = T(1) / T(3)

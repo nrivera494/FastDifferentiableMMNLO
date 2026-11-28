@@ -366,6 +366,7 @@ function _mmgnlse_discrete_forward_spec(
     forward_solution,
     initial_field,
     dz_forward,
+    precision::Symbol=:float64,
 )
     (forward_solution === nothing) ⊻ (initial_field === nothing) ||
         throw(ArgumentError(
@@ -374,6 +375,7 @@ function _mmgnlse_discrete_forward_spec(
         "dz_adj must be finite and positive."))
 
     source = forward_solution
+    replay_precision = precision
     if forward_solution !== nothing
         forward_solution isa MMGNLSESolution || throw(ArgumentError(
             "forward_solution must be an MMGNLSESolution."))
@@ -394,14 +396,16 @@ function _mmgnlse_discrete_forward_spec(
                 "default) needs a fixed-step forward solution; pass " *
                 "adjoint_mode=:continuous for an adaptive one."))
         end
-        if forward_solution.cache !== nothing &&
-           hasproperty(forward_solution.cache, :precision) &&
-           getproperty(forward_solution.cache, :precision) !== :float64
-            throw(ArgumentError(
-                "The discrete adjoint (adjoint_mode=:discrete_rk4ip, the " *
-                "default) replays in Float64; rerun the forward solve with " *
-                "precision=:float64 or pass adjoint_mode=:continuous."))
-        end
+        replay_precision =
+            forward_solution.cache !== nothing &&
+            hasproperty(forward_solution.cache, :precision) ?
+            getproperty(forward_solution.cache, :precision) : :float64
+        replay_precision in (:float64, :float32) || throw(ArgumentError(
+            "The discrete adjoint (adjoint_mode=:discrete_rk4ip, the " *
+            "default) replays the forward map exactly, which needs a " *
+            ":float64 or :float32 forward solution; got " *
+            "$(repr(replay_precision)). Rerun the forward solve or pass " *
+            "adjoint_mode=:continuous."))
         step = Float64(forward_solution.dz)
         initial = _mmgnlse_validate_initial_field(
             forward_solution.initial_field, parameters)
@@ -439,7 +443,8 @@ function _mmgnlse_discrete_forward_spec(
         "The forward integration grid must end at parameters.length."))
     all(diff(integration_z) .> 0) || throw(ArgumentError(
         "The forward integration grid must be strictly increasing."))
-    return initial, integration_z, step, source
+    return initial, integration_z, step, source,
+           _mmgnlse_precision_type(replay_precision)
 end
 
 """Pull a cotangent through the nonlinear spectral RHS alone."""
@@ -449,7 +454,7 @@ function _mmgnlse_nonlinear_spectral_vjp(
     parameters::MMGNLSEParameters,
     cache,
 )
-    !cache.nonlinear_active && return zeros(ComplexF64, size(field_w))
+    !cache.nonlinear_active && return zeros(eltype(field_w), size(field_w))
     field_t = fft(field_w, 1)
     cotangent_t = fft(cotangent_w, 1)
     return ifft(
@@ -482,7 +487,7 @@ function _mmgnlse_rk4ip_step_vjp(
         return conj.(from_midpoint .* to_midpoint) .* lambda_next
     end
 
-    step = z1 - z0
+    step = _mmgnlse_cache_precision(cache)(z1 - z0)
     midpoint_base = to_midpoint .* field_w
     k1 = to_midpoint .* _mmgnlse_nonlinear_spectral(
         field_w, parameters, cache)
@@ -542,11 +547,12 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
     units::Symbol,
     saveat,
     checkpoint_stride,
+    precision::Symbol=:float64,
 )
-    initial, integration_z, forward_step, source =
+    initial, integration_z, forward_step, source, T =
         _mmgnlse_discrete_forward_spec(
             parameters, dz_adj;
-            forward_solution, initial_field, dz_forward)
+            forward_solution, initial_field, dz_forward, precision)
     checkpoint_indices, resolved_stride = _mmgnlse_checkpoint_indices(
         length(integration_z), checkpoint_stride)
     save_indices, saved_z = _mmgnlse_discrete_save_indices(
@@ -554,11 +560,11 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
     save_lookup = Dict(index => output for
                        (output, index) in enumerate(save_indices))
 
-    cache = _mmgnlse_solver_cache(parameters)
+    cache = _mmgnlse_solver_cache(parameters, T)
     nt, nm, np = size(initial)
-    checkpoints = Array{ComplexF64,4}(
+    checkpoints = Array{Complex{T},4}(
         undef, nt, nm, np, length(checkpoint_indices))
-    field_w = ifft(initial, 1)
+    field_w = ifft(Complex{T}.(initial), 1)
     @views checkpoints[:, :, :, 1] .= field_w
     checkpoint_cursor = 2
     for step_index in 1:length(integration_z)-1
@@ -575,11 +581,11 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
         "Not every forward checkpoint was stored.")
 
     maximum_segment_steps = maximum(diff(checkpoint_indices))
-    segment_states = Array{ComplexF64,4}(
+    segment_states = Array{Complex{T},4}(
         undef, nt, nm, np, maximum_segment_steps + 1)
-    lambda_w = ifftshift(
-        _mmgnlse_validate_adjoint_terminal(lambda_terminal, parameters), 1)
-    fields = Array{ComplexF64,4}(
+    lambda_w = Complex{T}.(ifftshift(
+        _mmgnlse_validate_adjoint_terminal(lambda_terminal, parameters), 1))
+    fields = Array{Complex{T},4}(
         undef, nt, nm, np, length(saved_z))
     if haskey(save_lookup, length(integration_z))
         _mmgnlse_store_discrete_adjoint!(
@@ -625,6 +631,7 @@ function _mmgnlse_solve_adjoint_discrete_cpu(
         cache=(
             backend=:cpu,
             adjoint_mode=:discrete_rk4ip,
+            precision=_mmgnlse_precision_symbol(T),
             forward_solution=source,
             integration_z=integration_z,
             forward_step,
@@ -644,7 +651,7 @@ end
                   dz_forward=nothing, method=Vern9(), units=:power,
                   saveat=nothing, backend=:cpu, device=nothing,
                   synchronize=true, adjoint_mode=:discrete_rk4ip,
-                  checkpoint_stride=:auto)
+                  checkpoint_stride=:auto, precision=:float64)
 
 Propagate the MMGNLSE adjoint backward from the terminal cotangent `lambda`.
 
@@ -678,8 +685,10 @@ policy as `solve_mmgnlse`: `:cuda` is the baseline CP implementation,
 `:cuda_cp_optimized` enables rank-agnostic CP optimizations only, and
 `:cuda_optimized` additionally enables rank-tuned choices.
 
-Mixed-precision forward solutions are rejected by the discrete adjoint
-because their replay would use a different numerical map.
+The discrete adjoint replays the forward map in the forward solution's
+precision (`:float64` or `:float32`, recorded by `solve_mmgnlse`). With
+`initial_field`, `precision` selects it. Mixed-precision forward solutions are
+rejected because their replay would use a different numerical map.
 """
 function solve_adjoint(lambda_terminal::AbstractArray{<:Number,3},
                        parameters::MMGNLSEParameters,
@@ -694,7 +703,8 @@ function solve_adjoint(lambda_terminal::AbstractArray{<:Number,3},
                        device=nothing,
                        synchronize::Bool=true,
                        adjoint_mode::Symbol=:discrete_rk4ip,
-                       checkpoint_stride=:auto)
+                       checkpoint_stride=:auto,
+                       precision::Symbol=:float64)
     if forward_solution isa MMGNLSESolution &&
        forward_solution.cache isa NamedTuple &&
        hasproperty(forward_solution.cache, :bend)
@@ -726,9 +736,17 @@ function solve_adjoint(lambda_terminal::AbstractArray{<:Number,3},
         return _mmgnlse_solve_adjoint_discrete_cpu(
             lambda_terminal, parameters, dz_adj;
             forward_solution, initial_field, dz_forward, units, saveat,
-            checkpoint_stride)
+            checkpoint_stride, precision)
     end
     _mmgnlse_validate_adjoint_method(method)
+    precision === :float64 || throw(ArgumentError(
+        "The continuous adjoint runs in Float64 only; use the discrete " *
+        "adjoint for precision=:float32."))
+    forward_solution isa MMGNLSESolution &&
+        get(something(forward_solution.cache, (;)), :precision, :float64) !==
+        :float64 && throw(ArgumentError(
+            "The continuous adjoint needs a Float64 forward solution; use " *
+            "the discrete adjoint (the default) for a :float32 one."))
 
     forward = if forward_solution !== nothing
         forward_solution isa MMGNLSESolution || throw(ArgumentError(
