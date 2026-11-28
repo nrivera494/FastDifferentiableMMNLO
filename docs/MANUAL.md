@@ -33,8 +33,7 @@ grid = TimeGrid(2^12, 10.0)                                   # Nt, window (ps)
 domain = MMGNLSEDomain(degrees_of_freedom(:time, :space), grid)
 fiber = GRIN(; lambda0=1030e-9, core_radius=25e-6, NA=0.2)
 props = compute_fiber_properties(fiber, Silica(), 10)         # modes, β, overlap
-parameters = MMGNLSEParameters(domain; length=1.0, beta=props.beta, S=props.S,
-                               n2=props.n2, omega0=props.omega0, raman=props.raman)
+parameters = MMGNLSEParameters(domain, props; length=1.0)     # β, S, n2, ω0, Raman
 A0 = gaussian_pulse(domain, 10; peak_power=2e5, fwhm=0.1)     # mode 1
 solution = solve_mmgnlse(A0, parameters, 1e-4; saveat=0.1)
 spectrum = get_spectral_field(solution)                       # final plane
@@ -112,6 +111,7 @@ references for small systems.
 ## 5. Parameters and pulses
 
 ```julia
+MMGNLSEParameters(domain, props; length, alpha=0, gain=0)      # from compute_fiber_properties
 MMGNLSEParameters(domain; length, beta, S, n2, omega0,
                   raman=NoRaman(), alpha=0, gain=0, self_steepening=true)
 ```

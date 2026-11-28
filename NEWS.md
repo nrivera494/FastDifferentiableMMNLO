@@ -295,6 +295,9 @@ Every correction that changes numbers relative to v0 is listed under
   kernels on fine grids (5e-3 below 25 THz at dt ≈ 0.5 fs) and removes their
   coarse-grid bias. Runs through the FFT nodal path (the streaming recursion
   is exact for sampled kernels only).
+- **`MMGNLSEParameters(domain, props; length, alpha, gain)`** builds the
+  parameters from `compute_fiber_properties` output (β, overlap, `n2`,
+  carrier, Raman model) and checks the domain against its polarization.
 - **`HomodyneQuadrature(local_oscillator; phase)`** observable,
   `Re(exp(−iφ) Σ conj(L) B)` in photon units (vacuum variance 1/4).
 - **Detection.** `photon_statistics(ensemble, filters...; efficiency)` gives

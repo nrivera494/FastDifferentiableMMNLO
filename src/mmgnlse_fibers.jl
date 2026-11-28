@@ -1669,3 +1669,29 @@ function _grid_nodal_overlap(fields, x, y; threshold=1e-16)
     return NodalOverlap(Matrix(transpose(flat[keep, :])), fill(dx * dy, length(keep));
                         description="sampled-grid rectangle rule, $(length(keep)) nodes")
 end
+
+"""
+    MMGNLSEParameters(domain, properties::FiberProperties; length, alpha=0,
+                      gain=0, raman=properties.raman, self_steepening=true)
+
+Parameters for propagation in the fiber described by `properties` (from
+`compute_fiber_properties`): its dispersion, overlap, `n2`, carrier and Raman
+model. The domain must match the polarization choice: `:linear` needs the
+`:polarization` degree of freedom; `:scalar` and `:vector` do not use it.
+"""
+function MMGNLSEParameters(domain::MMGNLSEDomain, properties::FiberProperties;
+                           length, alpha=0, gain=0, raman=properties.raman,
+                           self_steepening::Bool=true)
+    polarization = get(properties.config, :polarization, :scalar)
+    linear = polarization === :linear
+    linear == has_dof(domain.dofs, :polarization) || throw(ArgumentError(
+        "These fiber properties use polarization=$(repr(polarization)); the domain " *
+        (linear ? "needs" : "must not have") * " the :polarization degree of freedom."))
+    beta = properties.beta
+    if linear && beta isa TaylorBeta && ndims(beta.coefficients) == 2
+        beta = TaylorBeta(cat(beta.coefficients, beta.coefficients; dims=3))
+    end
+    return MMGNLSEParameters(domain; length, alpha, gain, beta, S=properties.S,
+                             n2=properties.n2, omega0=properties.omega0, raman,
+                             self_steepening)
+end

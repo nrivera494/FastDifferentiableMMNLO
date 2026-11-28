@@ -60,3 +60,21 @@ using LinearAlgebra
         @test early.relative_error <= 0.5
     end
 end
+
+@testset "parameters from fiber properties" begin
+    g = GRIN(; lambda0=1030e-9, core_radius=25e-6, NA=0.2)
+    props = compute_fiber_properties(g, Silica(), 6)
+    domain = MMGNLSEDomain(degrees_of_freedom(:time, :space), TimeGrid(256, 4.0))
+    p = MMGNLSEParameters(domain, props; length=0.1)
+    @test p.beta === props.beta && p.n2 == props.n2 && p.omega0 == props.omega0
+    @test p.raman == props.raman
+    pol = MMGNLSEDomain(degrees_of_freedom(:time, :space, :polarization), TimeGrid(256, 4.0))
+    @test_throws ArgumentError MMGNLSEParameters(pol, props; length=0.1)
+    lin = compute_fiber_properties(g, Silica(), 6; polarization=:linear)
+    pl = MMGNLSEParameters(pol, lin; length=0.1, alpha=0.1)
+    @test size(pl.beta.coefficients, 3) == 2
+    A0 = gaussian_pulse(pol, 6; peak_power=1e3, fwhm=0.1, npolarizations=2)
+    @test all(isfinite, get_temporal_field(solve_mmgnlse(A0, pl, 1e-3)))
+    vec = compute_fiber_properties(g, Silica(), 6; polarization=:vector)
+    @test MMGNLSEParameters(domain, vec; length=0.1).S isa VectorNodalOverlap
+end
