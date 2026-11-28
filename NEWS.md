@@ -272,6 +272,15 @@ Every correction that changes numbers relative to v0 is listed under
 - **`cp_compress_tied(S, rank; schedule, target_error)`**: supported staged
   tied-CP fit (learning-rate restarts warm-started from the previous stage),
   which passes the single-rate plateau; reports the achieved error.
+- **Streamed adjoint for the Hermite–Gauss nodal kernel.** The VJP of the
+  streaming evaluator (GRIN quadrature, HG or LP basis) now streams too: pass 1
+  projects the field and the cotangent through the sum-factorized transforms
+  and runs the causal Raman recursion, pass 2 runs the same recursion backward
+  in time (the transpose of a causal filter) and back-projects, with the same
+  time chunks and threads as the forward. It replaces a full-array fallback
+  with dense `M × Q` node tables: 32 vs 62 ms per VJP at 105 modes and 67 vs
+  199 ms at 300 modes (Float64; 36 vs 129 ms in Float32), about twice the
+  forward cost, and it matches the full-array VJP to 1e-11.
 - **`beta_sensitivity(fiber, material, num_modes; parameter)`**: derivative
   of the fitted `TaylorBeta` coefficients with respect to the core radius or
   NA of `GRIN` and `StepIndex` fibers (scalar and weak-guidance vector modes):

@@ -215,7 +215,10 @@ vacuum variance 1/4 for a unit-norm local oscillator.
   accumulate in Float64.
 - Large GRIN mode sets: the default `:auto` overlap selects the exact
   Gauss–Hermite quadrature (1,035 modes run a 1 m notebook in about 1.3 h on
-  an M5 MacBook Pro in Float32).
+  an M5 MacBook Pro in Float32). Its adjoint streams the same way, at about
+  twice the cost of a forward step.
+- Dense overlaps (up to 10–20 modes) are evaluated as matrix products over
+  mode pairs (about 5 ms per step at 10 modes).
 
 ## 10. Examples and tests
 

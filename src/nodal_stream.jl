@@ -175,7 +175,8 @@ mutable struct _StreamingNodalEvaluator{T,O,PF,PI} <: _AbstractNonlinearEvaluato
     fft!::PF
     ifft!::PI
     chunks::Vector{_StreamChunk{T}}
-    adjoint::Any                   # full-array evaluator for the VJP, built on demand
+    adjoint::Any                   # streamed-VJP workspace, built on demand
+    reference::Any                 # full-array evaluator (reference VJP), built on demand
 end
 
 _evaluator_kind(::_StreamingNodalEvaluator) = :nodal_streaming
@@ -195,7 +196,7 @@ function _StreamingNodalEvaluator(overlap::NodalOverlap{T,<:HGNodalTransform}, c
         overlap, X.hermite, X.nx, X.ny, X.sign, block,
         _RamanRecursion(T, parameters.raman, dt), field_t, out_t, hg_field, hg_out,
         plan_fft!(field_t, 1), plan_ifft!(out_t, 1),
-        [_StreamChunk(T, g1, q, block) for _ in 1:nchunks], nothing)
+        [_StreamChunk(T, g1, q, block) for _ in 1:nchunks], nothing, nothing)
 end
 
 _stream_default_chunks(nt::Int, block::Int) =
@@ -215,8 +216,8 @@ end
 
 # modes -> nodes for `len` samples starting at row `first` (rows wrap around Nt).
 function _stream_project!(evaluator::_StreamingNodalEvaluator{T}, chunk::_StreamChunk{T},
-                          first::Int, len::Int) where {T}
-    at, modal, stage = evaluator.hg_field, chunk.modal, chunk.stage
+                          first::Int, len::Int, source=evaluator.hg_field) where {T}
+    at, modal, stage = source, chunk.modal, chunk.stage
     nt = size(at, 1)
     rows = 2len
     @inbounds for mode in eachindex(evaluator.nx)
@@ -419,14 +420,212 @@ function _evaluate_nonlinear!(out, field_w, evaluator::_StreamingNodalEvaluator,
     return out
 end
 
-function _evaluate_nonlinear_vjp!(out, field_w, cotangent_w,
-                                  evaluator::_StreamingNodalEvaluator, parameters, cache)
-    if evaluator.adjoint === nothing
-        evaluator.adjoint = _NodalEvaluator(
+# Full-array reference VJP (the dense nodal evaluator); used by tests.
+function _stream_reference_vjp!(out, field_w, cotangent_w,
+                                evaluator::_StreamingNodalEvaluator, parameters, cache)
+    if evaluator.reference === nothing
+        evaluator.reference = _NodalEvaluator(
             NodalOverlap(nodal_values(evaluator.overlap), evaluator.overlap.weights;
                          exact=evaluator.overlap.exact),
             cache, size(evaluator.field_t, 1), 1)
     end
-    return _evaluate_nonlinear_vjp!(out, field_w, cotangent_w, evaluator.adjoint,
+    return _evaluate_nonlinear_vjp!(out, field_w, cotangent_w, evaluator.reference,
                                     parameters, cache)
+end
+
+# -- Streamed VJP ------------------------------------------------------------------
+# For the local response P = G E, G = (1 - f)|E|² + f h ⊛ |E|², the cotangent is
+# Ē = G Λ + b E with a = 2Re(conj(Λ) E) and b = (1 - f) a + f hᵀ ⊛ a. Pass 1
+# streams E and Λ through the sum-factorized projections and the causal Raman
+# recursion, storing G and a node-major; pass 2 runs the same recursion backward
+# in time over a (the transpose of a causal filter is the causal filter of the
+# time-reversed sequence), forms Ē and back-projects it. Chunks warm their
+# recursion state from before (pass 1) or after (pass 2) their range.
+
+mutable struct _StreamAdjoint{T}
+    a::Matrix{T}                  # q² × nt
+    G::Matrix{T}
+    b::Matrix{T}
+    lam_user::Matrix{Complex{T}}  # nt × nm
+    lam_hg::Matrix{Complex{T}}    # nt × nhg (aliases lam_user without a rotation)
+    chunks::Vector{_StreamChunk{T}}
+end
+
+function _stream_adjoint_workspace!(evaluator::_StreamingNodalEvaluator{T}) where {T}
+    evaluator.adjoint === nothing || return evaluator.adjoint
+    nt = size(evaluator.field_t, 1)
+    g1, q = size(evaluator.hermite)
+    lam_user = similar(evaluator.field_t)
+    lam_hg = _hg_rotated(evaluator.overlap.transform) ? similar(evaluator.hg_field) : lam_user
+    workspace = _StreamAdjoint{T}(zeros(T, q * q, nt), zeros(T, q * q, nt), zeros(T, q * q, nt),
+        lam_user, lam_hg, [_StreamChunk(T, g1, q, evaluator.block) for _ in evaluator.chunks])
+    evaluator.adjoint = workspace
+    return workspace
+end
+
+# One recursion step for every node with inputs x(c); returns nothing, writes
+# the filtered value Σ_j dt h_j x[n - j] into y(c).
+@inline function _stream_recursion_step!(y, x, chunk::_StreamChunk{T}, rec) where {T}
+    sr, si, u, v = chunk.sr, chunk.si, chunk.u, chunk.v
+    rr, ri, r = rec.rho_re, rec.rho_im, rec.r
+    co, cu, cv = rec.c_osc, rec.c_u, rec.c_v
+    @inbounds @simd ivdep for c in eachindex(sr)
+        xc = x[c]
+        s_re = rr * sr[c] - ri * si[c] + xc
+        s_im = ri * sr[c] + rr * si[c]
+        v_new = r * (v[c] + u[c])
+        u_new = r * u[c] + xc
+        sr[c] = s_re; si[c] = s_im; v[c] = v_new; u[c] = u_new
+        y[c] = co * s_im + cu * u_new - cv * v_new
+    end
+    return y
+end
+
+_stream_reset!(chunk) = (fill!(chunk.sr, 0); fill!(chunk.si, 0); fill!(chunk.u, 0);
+                         fill!(chunk.v, 0); chunk)
+
+function _stream_adjoint_pass1!(evaluator::_StreamingNodalEvaluator{T}, ad, chunk, lchunk,
+                                lo, hi) where {T}
+    rec = evaluator.raman
+    f = rec.fraction
+    q2 = size(chunk.xt, 1)
+    block = evaluator.block
+    _stream_reset!(chunk)
+    if !iszero(f)                      # warm the causal state before `lo`
+        first = lo - rec.warmup
+        while first < lo
+            len = min(block, lo - first)
+            _stream_project!(evaluator, chunk, first, len)
+            _stream_response!(evaluator, chunk, len, false)
+            first += len
+        end
+    end
+    s = view(chunk.xt, :, 1)
+    h = view(chunk.xt, :, 2)
+    first = lo
+    while first <= hi
+        len = min(block, hi - first + 1)
+        _stream_project!(evaluator, chunk, first, len)
+        _stream_project!(evaluator, lchunk, first, len, ad.lam_hg)
+        E = reshape(chunk.nodal, size(chunk.nodal, 1), q2)
+        L = reshape(lchunk.nodal, size(lchunk.nodal, 1), q2)
+        for tau in 1:len
+            t = first + tau - 1
+            @inbounds @simd for c in 1:q2
+                re, im = E[2tau - 1, c], E[2tau, c]
+                s[c] = re * re + im * im
+                ad.a[c, t] = 2 * (L[2tau - 1, c] * re + L[2tau, c] * im)
+            end
+            if iszero(f)
+                @inbounds @simd for c in 1:q2
+                    ad.G[c, t] = s[c]
+                end
+            else
+                _stream_recursion_step!(h, s, chunk, rec)
+                @inbounds @simd for c in 1:q2
+                    ad.G[c, t] = (1 - f) * s[c] + f * h[c]
+                end
+            end
+        end
+        first += len
+    end
+    return nothing
+end
+
+function _stream_adjoint_pass2!(evaluator::_StreamingNodalEvaluator{T}, ad, chunk, lchunk,
+                                lo, hi) where {T}
+    rec = evaluator.raman
+    f = rec.fraction
+    nt = size(ad.a, 2)
+    q2 = size(chunk.xt, 1)
+    h = view(chunk.xt, :, 2)
+    if iszero(f)
+        @views ad.b[:, lo:hi] .= ad.a[:, lo:hi]
+    else
+        _stream_reset!(chunk)
+        for t in (hi + rec.warmup):-1:(hi + 1)     # warm the anti-causal state after `hi`
+            _stream_recursion_step!(h, view(ad.a, :, mod1(t, nt)), chunk, rec)
+        end
+        for t in hi:-1:lo
+            _stream_recursion_step!(h, view(ad.a, :, t), chunk, rec)
+            @inbounds @simd for c in 1:q2
+                ad.b[c, t] = (1 - f) * ad.a[c, t] + f * h[c]
+            end
+        end
+    end
+    block = evaluator.block
+    first = lo
+    while first <= hi
+        len = min(block, hi - first + 1)
+        _stream_project!(evaluator, chunk, first, len)
+        _stream_project!(evaluator, lchunk, first, len, ad.lam_hg)
+        E = reshape(chunk.nodal, size(chunk.nodal, 1), q2)
+        L = reshape(lchunk.nodal, size(lchunk.nodal, 1), q2)
+        for tau in 1:len
+            t = first + tau - 1
+            @inbounds @simd for c in 1:q2
+                G, b = ad.G[c, t], ad.b[c, t]
+                E[2tau - 1, c] = G * L[2tau - 1, c] + b * E[2tau - 1, c]
+                E[2tau, c] = G * L[2tau, c] + b * E[2tau, c]
+            end
+        end
+        _stream_backproject!(evaluator, chunk, first, len)
+        first += len
+    end
+    return nothing
+end
+
+function _stream_threaded(f, evaluator, nt)
+    nchunks = length(evaluator.chunks)
+    bounds = round.(Int, range(0, nt; length=nchunks + 1))
+    if nchunks == 1
+        f(1, 1, nt)
+        return nothing
+    end
+    blas_threads = BLAS.get_num_threads()
+    BLAS.set_num_threads(1)
+    try
+        Threads.@threads :static for n in 1:nchunks
+            f(n, bounds[n] + 1, bounds[n + 1])
+        end
+    finally
+        BLAS.set_num_threads(blas_threads)
+    end
+    return nothing
+end
+
+function _evaluate_nonlinear_vjp!(out, field_w, cotangent_w,
+                                  evaluator::_StreamingNodalEvaluator{T}, parameters,
+                                  cache) where {T}
+    if !cache.nonlinear_active
+        fill!(out, zero(eltype(out)))
+        return out
+    end
+    ad = _stream_adjoint_workspace!(evaluator)
+    nt, nm = size(evaluator.field_t)
+    X = evaluator.overlap.transform
+    rotated = _hg_rotated(X)
+    evaluator.field_t .= reshape(field_w, nt, nm)
+    evaluator.fft! * evaluator.field_t
+    rotated && _hg_rotate_in!(evaluator)
+    # Cotangent of the time-domain cubic term, in the HG basis (Λ_hg = Λ R).
+    ad.lam_user .= conj.(reshape(cache.nonlinear_prefactor, nt, 1)) .*
+                   reshape(cotangent_w, nt, nm)
+    evaluator.fft! * ad.lam_user
+    if rotated
+        for (users, hgs) in X.blocks
+            mul!(reinterpret(T, view(ad.lam_hg, :, hgs)),
+                 reinterpret(T, view(ad.lam_user, :, users)), view(X.rotation, users, hgs))
+        end
+    end
+    _stream_threaded(evaluator, nt) do n, lo, hi
+        _stream_adjoint_pass1!(evaluator, ad, evaluator.chunks[n], ad.chunks[n], lo, hi)
+    end
+    _stream_threaded(evaluator, nt) do n, lo, hi
+        _stream_adjoint_pass2!(evaluator, ad, evaluator.chunks[n], ad.chunks[n], lo, hi)
+    end
+    rotated && _hg_rotate_out!(evaluator)
+    evaluator.ifft! * evaluator.out_t
+    out .= reshape(evaluator.out_t, nt, nm, 1)
+    return out
 end

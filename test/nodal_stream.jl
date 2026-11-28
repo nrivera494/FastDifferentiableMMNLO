@@ -50,7 +50,18 @@ const _NS = PulsePropagation
             _NS._evaluate_nonlinear!(b, field_w, single, p_nd, cache)
             @test norm(a .- b) / norm(b) < 1e-13
 
-            # Discrete adjoint (VJP through the full-array nodal evaluator).
+            # Streamed VJP (two passes, causal and anti-causal Raman recursions)
+            # against the full-array reference, with and without time chunks.
+            lambda_w = randn(MersenneTwister(6), ComplexF64, size(field_w))
+            reference_vjp = similar(field_w)
+            _NS._stream_reference_vjp!(reference_vjp, field_w, lambda_w, single, p_nd, cache)
+            for evaluator in (single, chunked)
+                streamed_vjp = similar(field_w)
+                _NS._evaluate_nonlinear_vjp!(streamed_vjp, field_w, lambda_w, evaluator, p_nd, cache)
+                @test norm(streamed_vjp .- reference_vjp) / norm(reference_vjp) < 1e-11
+            end
+
+            # Discrete adjoint (through the streamed VJP).
             terminal = normalize(randn(MersenneTwister(4), ComplexF64, size(field)))
             adj_cp = solve_adjoint(terminal, p_cp, 1e-4; forward_solution=reference)
             adj_nd = solve_adjoint(terminal, p_nd, 1e-4; forward_solution=streamed)
@@ -92,6 +103,15 @@ const _NS = PulsePropagation
                 b = solve_mmgnlse(field[:, 1:nlp, :], p_dense, 1e-4)
                 @test a.cache.evaluator === :nodal_streaming
                 @test norm(a.fields .- b.fields) / norm(b.fields) < 1e-8
+                # Streamed VJP through the LP rotation.
+                cache = _NS._mmgnlse_solver_cache(p_nodal)
+                ev = _NS._StreamingNodalEvaluator(nodal_lp.S, cache, p_nodal, 256; nchunks=3)
+                u = ifft(field[:, 1:nlp, :], 1)
+                lambda_w = randn(MersenneTwister(8), ComplexF64, size(u))
+                reference_vjp, streamed_vjp = similar(u), similar(u)
+                _NS._stream_reference_vjp!(reference_vjp, u, lambda_w, ev, p_nodal, cache)
+                _NS._evaluate_nonlinear_vjp!(streamed_vjp, u, lambda_w, ev, p_nodal, cache)
+                @test norm(streamed_vjp .- reference_vjp) / norm(reference_vjp) < 1e-11
             end
         end
     end
