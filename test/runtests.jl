@@ -14,4 +14,5 @@ using PulsePropagation
     include("ensembles.jl")
     include("quantum_noise.jl")
     include("quantum_covariance.jl")
+    include("vector_fd.jl")
 end

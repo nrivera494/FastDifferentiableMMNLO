@@ -25,6 +25,7 @@ include("nodal_stream.jl")
 include("noise_raman.jl")
 include("ensembles.jl")
 include("quantum_covariance.jl")
+include("vector_fd.jl")
 include("mmgnlse_bend.jl")
 include("experimental_full_field.jl")
 include("mmgnlse_vjp.jl")
@@ -80,6 +81,13 @@ export TimeGrid,
        material_refractive_index,
        evaluate_index_profile,
        compute_fiber_properties,
+       VectorFDModes,
+       solve_vector_modes,
+       vector_mode_betas,
+       vector_mode_derivatives,
+       vector_mode_gram,
+       vector_fd_nodal_values,
+       exact_step_index_vector_modes,
        mode_grid,
        mode_fields,
        propagation_constants,
