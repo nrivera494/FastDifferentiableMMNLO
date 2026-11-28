@@ -104,19 +104,13 @@ function nonlinear_term_cp(at::Array{Complex{T},3}, n2_prefactor::AbstractVector
 
 
         
-        if !isempty(hbw)
-            rb = zeros(Complex{T}, nt, planes, nm, nm)
-            for j in axes(srsk.srb_indices, 2)
-                i1, i2, i3, i4 = srsk.srb_indices[:, j]
-                rb[:, :, i1, i2] .+= srsk.srb[j] .* at[:, :, i3] .* conj.(at[:, :, i4])
-            end
-            for i1 in 1:nm, i2 in 1:nm
-                rb[:, :, i1, i2] .= forward_fft(hbw .* inverse_fft(rb[:, :, i1, i2], dims=1), dims=1)
-            end
-            for i1 in 1:nm, i2 in 1:nm
-                nonlinear[:, :, i1] .+= rb[:, :, i1, i2] .* at[:, :, i2]
-            end
-        end
+        # This branch used to refer to an undefined `srsk`: a CP decomposition
+        # has no sparse srb entries, so the anisotropic (hb) Raman term cannot
+        # be formed here. The MMGNLSE facade supports it with CP overlaps.
+        isempty(hbw) || throw(ArgumentError(
+            "The legacy CP nonlinear term does not support the anisotropic " *
+            "Raman response hb; use solve_mmgnlse with an " *
+            "MMGNLSECPDecomposition and AnisotropicRaman()."))
     end
 
     nw = inverse_fft(nonlinear, dims=1)

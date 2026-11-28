@@ -1656,7 +1656,8 @@ end
 
 if isdefined(@__MODULE__, :SpatialOverlap)
     @eval begin
-        _coerce_overlap(overlap::MMGNLSECPDecomposition) = overlap
+        _coerce_overlap(overlap::MMGNLSECPDecomposition;
+                        copy_values::Bool=true) = overlap
         num_spatial_modes(overlap::MMGNLSECPDecomposition) = overlap.metadata.nmodes
         has_component_overlap(overlap::MMGNLSECPDecomposition) =
             overlap.metadata.layout == :component

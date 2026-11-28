@@ -597,20 +597,21 @@ function _coerce_beta(beta)
     throw(ArgumentError("beta must be TaylorBeta, SampledBeta, or a real scalar."))
 end
 
-_coerce_overlap(overlap::AbstractOverlap) = overlap
-_coerce_overlap(overlap::Number) = SpatialOverlap(overlap)
-_coerce_overlap(overlap::AbstractArray{<:Number,4}) = SpatialOverlap(overlap)
-_coerce_overlap(overlap::AbstractArray{<:Number,8}) = ComponentOverlap(overlap)
-function _coerce_overlap(overlap)
-    throw(ArgumentError(
-        "S must be a scalar, SpatialOverlap, ComponentOverlap, or a 4D/8D numeric array."))
-end
-
-_coerce_overlap(overlap; copy_values::Bool=true) = _coerce_overlap(overlap)
+# One keyword method per type. A positional method with the same signature
+# would be overwritten by the keyword method, and the fallback used to call
+# itself (StackOverflowError for an unsupported S).
+_coerce_overlap(overlap::AbstractOverlap; copy_values::Bool=true) = overlap
+_coerce_overlap(overlap::Number; copy_values::Bool=true) = SpatialOverlap(overlap)
 _coerce_overlap(overlap::AbstractArray{<:Number,4}; copy_values::Bool=true) =
     SpatialOverlap(overlap; copy_values)
 _coerce_overlap(overlap::AbstractArray{<:Number,8}; copy_values::Bool=true) =
     ComponentOverlap(overlap; copy_values)
+function _coerce_overlap(overlap; copy_values::Bool=true)
+    throw(ArgumentError(
+        "S must be a scalar, SpatialOverlap, ComponentOverlap, " *
+        "MMGNLSECPDecomposition, or a 4D/8D numeric array; got " *
+        "$(typeof(overlap))."))
+end
 
 _beta_values(beta::TaylorBeta) = beta.coefficients
 _beta_values(beta::SampledBeta) = beta.values
