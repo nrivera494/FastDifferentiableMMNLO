@@ -1,6 +1,6 @@
 # Example notebooks: `full` runs
 
-Written by `run_notebooks.jl` on 2026-11-28 16:01. Machine: Apple M5, 10 cores (Sys.CPU_THREADS = 4), 32 GB memory, Julia 1.12.5, Darwin. Each notebook ran in a fresh process with `PP_NOTEBOOK_SIZE=full`; `script` runs the code cells as a script, `nbconvert` executes the notebook in Jupyter. The load average (1 min) at the start and end of each run shows how busy the machine was.
+Written by `run_notebooks.jl` on 2026-11-28 16:38. Machine: Apple M5, 10 cores (Sys.CPU_THREADS = 4), 32 GB memory, Julia 1.12.5, Darwin. Each notebook ran in a fresh process with `PP_NOTEBOOK_SIZE=full`; `script` runs the code cells as a script, `nbconvert` executes the notebook in Jupyter. The load average (1 min) at the start and end of each run shows how busy the machine was.
 
 | notebook | mode | status | wall time | threads | load start/end | started |
 |---|---|---|---|---|---|---|
@@ -9,10 +9,12 @@ Written by `run_notebooks.jl` on 2026-11-28 16:01. Machine: Apple M5, 10 cores (
 | `soliton_jitter` | nbconvert | pass | 3.9 min | 4 | 23.1 / 23.1 | 2026-11-28T14:02 |
 | `om4_1030` | nbconvert | pass | 28.6 min | 4 | 6.7 / 17.4 | 2026-11-28T12:50 |
 | `birefringent_mm_soliton` | nbconvert | pass | 28.8 min | 4 | 26.5 / 38.0 | 2026-11-28T14:47 |
+| `cpu_versions/cp_decomposition_30mode_soliton_cpu` | nbconvert | pass | 1.32 h | 4 | 36.3 / 53.4 | 2026-11-28T15:16 |
+| `cpu_versions/manymode_prop_cpu` | nbconvert | pass | 3.28 h | 6 | 6.8 / 11.3 | 2026-11-28T13:21 |
 
-Total wall time: 1.61 h for 5 notebooks.
+Total wall time: 6.20 h for 7 notebooks.
 
-Not run at this size: `cpu_versions/cp_decomp_modecount_cpu`, `cpu_versions/cp_decomposition_30mode_soliton_cpu`, `cpu_versions/full_field_vs_cp_modal_cpu`, `cpu_versions/manymode_prop_cpu`, `cpu_versions/stochastic_example_cpu`.
+Not run at this size: `cpu_versions/cp_decomp_modecount_cpu`, `cpu_versions/full_field_vs_cp_modal_cpu`, `cpu_versions/stochastic_example_cpu`.
 
 ## Key results
 
@@ -70,4 +72,28 @@ The `RESULT` lines that each notebook prints at its end.
 - `benchmark_total_spectrum_rel_L2` = 0.0019394857075209712
 - `fano_single_bin` = 1.048991038488942
 - `n_out` = 8.715882129207121e7
+
+### `cpu_versions/cp_decomposition_30mode_soliton_cpu`
+
+- `ms_per_step` = 203.65
+- `run_seconds` = 4073.1
+- `tied_cp_error` = 0.0001511447493828989
+- `tied_cp_fit_seconds` = 650.2
+- `tied_cp_rank` = 202
+- `total_spectrum_vs_external` = 0.007451307827851731
+- `total_spectrum_vs_gpu_dense` = 0.0063918100072943755
+
+### `cpu_versions/manymode_prop_cpu`
+
+- `energy_ratio` = 0.9729428963927736
+- `intensity_vs_GPU_CP(1e-1)_output` = 0.06979251045370337
+- `intensity_vs_GPU_CP(1e-3)_output` = 0.00470841350444301
+- `intensity_vs_input` = 2.0907761536159172e-7
+- `ms_per_step` = 1156.2
+- `properties_seconds` = 77.4
+- `run_seconds` = 11562.3
+- `vs_gpu_CP(1e-1)_per_mode_spectra` = 0.14205412534031983
+- `vs_gpu_CP(1e-1)_total_spectrum` = 0.0344286268487708
+- `vs_gpu_CP(1e-3)_per_mode_spectra` = 0.01425482330955472
+- `vs_gpu_CP(1e-3)_total_spectrum` = 0.004459953084644411
 
