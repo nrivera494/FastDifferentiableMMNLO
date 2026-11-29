@@ -149,7 +149,9 @@ Every correction that changes numbers relative to v0 is listed under
   degenerate groups.** Arpack started from a random vector, so repeated
   builds rotated degenerate pairs (LP₁₁ and so on) differently and their
   overlaps and β fits changed between runs. The solve now starts from a fixed
-  vector.
+  vector, so identical inputs give identical modes; signs and pair
+  orientations can still change under rounding-level changes (see Known
+  issues).
 - **Step-index fibers with very large V crashed.** `besselkx` overflows
   (AmosException) for high azimuthal orders near cutoff, which the LP root
   scan meets for V ≳ 60 (for example 105 μm, NA 0.22 at 1030 nm). Bessel-K
@@ -416,6 +418,21 @@ Every correction that changes numbers relative to v0 is listed under
   adjoint on the same step grid as automatic differentiation. Its v0 remark
   that the two agree for x but not y came from `saveat=0.1`, which added
   short steps to the forward grid; on one grid they agree to 1e-11.
+- `full_field_vs_cp` (GPU and CPU versions) gives its grid eigenmodes a
+  reproducible gauge. The launch puts amplitudes on modes 6–15, but the modes
+  came from Arpack with the largest sample made positive: the orientation
+  inside the exactly degenerate pairs of the square grid and, for most modes,
+  the sign (their maxima of opposite sign agree to ~1e-13) were decided by the
+  start vector and rounding. Two solves on one machine disagreed on 8 of the
+  10 launched modes, so the launch depended on the machine. Degenerate pairs
+  are now split into modes even and odd under y → −y and every sign follows a
+  fixed probe; two start vectors give the same basis to 4e-15. The saved GPU
+  spectra (`benchmark_data/full_field_versus_modal`) come from the old launch,
+  which cannot be repeated: at full size, CPU runs in two valid bases differ by
+  14 % (mode-summed spectrum) and 21 % (group spectra), as much as each
+  differs from the GPU results (5–10 %, 13–20 %), while those agree with each
+  other to 3–9e-4. The broadening agrees (mean wavelength within 2 nm, rms
+  width within 7 %). A one-to-one check needs the GPU notebook rerun.
 
 ### Known issues
 
@@ -428,6 +445,18 @@ Every correction that changes numbers relative to v0 is listed under
   v0 behaviour and stays the default; results at dt ≲ 3 fs are unaffected at
   the percent level. `raman=BandLimited(AnisotropicRaman())` (new) uses the
   analytic spectrum at the grid frequencies instead, exact on any grid.
+- **Finite-difference mode signs are decided by rounding in symmetric
+  fibres.** `compute_fiber_properties` on an `IndexProfile` makes the largest
+  sample of each mode positive and keeps degenerate pairs as Arpack returns
+  them. When symmetry gives a mode maxima of opposite sign, rounding picks the
+  sign, and it also picks the orientation of degenerate pairs: scaling a
+  circular core's index step by 1 + 1e-12 flips modes 2 and 4 and swaps the
+  pair 8–9. `solve_vector_modes` fixes degenerate pairs by mirror symmetry but
+  uses the same sign rule (mode 5 flips when the core radius changes by
+  1e-12). Launch coefficients and per-mode complex amplitudes on such modes can
+  therefore change between machines and under negligible parameter changes;
+  propagation constants, sums over degenerate groups and launches built by
+  projecting a field are unaffected.
 
 ### Removed
 

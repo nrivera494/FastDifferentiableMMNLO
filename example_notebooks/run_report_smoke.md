@@ -1,6 +1,6 @@
 # Example notebooks: `smoke` runs
 
-Written by `run_notebooks.jl` on 2026-11-28 18:08. Machine: Apple M5, 10 cores (Sys.CPU_THREADS = 4), 32 GB memory, Julia 1.12.5, Darwin. Each notebook ran in a fresh process with `PP_NOTEBOOK_SIZE=smoke`; `script` runs the code cells as a script, `nbconvert` executes the notebook in Jupyter. The load average (1 min) at the start and end of each run shows how busy the machine was.
+Written by `run_notebooks.jl` on 2026-11-29 11:19. Machine: Apple M5, 10 cores (Sys.CPU_THREADS = 4), 32 GB memory, Julia 1.12.5, Darwin. Each notebook ran in a fresh process with `PP_NOTEBOOK_SIZE=smoke`; `script` runs the code cells as a script, `nbconvert` executes the notebook in Jupyter. The load average (1 min) at the start and end of each run shows how busy the machine was.
 
 | notebook | mode | status | wall time | threads | load start/end | started |
 |---|---|---|---|---|---|---|
@@ -11,11 +11,11 @@ Written by `run_notebooks.jl` on 2026-11-28 18:08. Machine: Apple M5, 10 cores (
 | `birefringent_mm_soliton` | script | pass | 12.1 s | 4 | 5.7 / 5.5 | 2026-11-28T18:07 |
 | `cpu_versions/cp_decomp_modecount_cpu` | script | pass | 27.6 s | 4 | 5.5 / 4.6 | 2026-11-28T18:07 |
 | `cpu_versions/cp_decomposition_30mode_soliton_cpu` | script | pass | 15.6 s | 4 | 4.6 / 4.1 | 2026-11-28T18:07 |
-| `cpu_versions/full_field_vs_cp_modal_cpu` | script | pass | 12.6 s | 4 | 4.1 / 3.9 | 2026-11-28T18:08 |
+| `cpu_versions/full_field_vs_cp_modal_cpu` | script | pass | 16.6 s | 4 | 13.7 / 12.3 | 2026-11-29T11:18 |
 | `cpu_versions/manymode_prop_cpu` | script | pass | 13.6 s | 4 | 3.9 / 3.5 | 2026-11-28T18:08 |
 | `cpu_versions/stochastic_example_cpu` | script | pass | 15.6 s | 4 | 3.5 / 3.1 | 2026-11-28T18:08 |
 
-Total wall time: 3.2 min for 10 notebooks.
+Total wall time: 3.3 min for 10 notebooks.
 
 ## Key results
 
@@ -100,8 +100,8 @@ The `RESULT` lines that each notebook prints at its end.
 
 ### `cpu_versions/full_field_vs_cp_modal_cpu`
 
-- `modal_ms_per_step` = 470.8
-- `modal_seconds` = 4.7
+- `modal_ms_per_step` = 625.4
+- `modal_seconds` = 6.3
 
 ### `cpu_versions/manymode_prop_cpu`
 

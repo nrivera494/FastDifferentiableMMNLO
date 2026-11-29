@@ -1,6 +1,6 @@
 # Example notebooks: `full` runs
 
-Written by `run_notebooks.jl` on 2026-11-28 21:05. Machine: Apple M5, 10 cores (Sys.CPU_THREADS = 4), 32 GB memory, Julia 1.12.5, Darwin. Each notebook ran in a fresh process with `PP_NOTEBOOK_SIZE=full`; `script` runs the code cells as a script, `nbconvert` executes the notebook in Jupyter. The load average (1 min) at the start and end of each run shows how busy the machine was.
+Written by `run_notebooks.jl` on 2026-11-29 11:40. Machine: Apple M5, 10 cores (Sys.CPU_THREADS = 4), 32 GB memory, Julia 1.12.5, Darwin. Each notebook ran in a fresh process with `PP_NOTEBOOK_SIZE=full`; `script` runs the code cells as a script, `nbconvert` executes the notebook in Jupyter. The load average (1 min) at the start and end of each run shows how busy the machine was.
 
 | notebook | mode | status | wall time | threads | load start/end | started |
 |---|---|---|---|---|---|---|
@@ -10,11 +10,12 @@ Written by `run_notebooks.jl` on 2026-11-28 21:05. Machine: Apple M5, 10 cores (
 | `om4_1030` | nbconvert | pass | 31.0 min | 4 | 3.7 / 6.0 | 2026-11-28T20:01 |
 | `birefringent_mm_soliton` | nbconvert | pass | 9.0 min | 4 | 6.0 / 4.2 | 2026-11-28T20:32 |
 | `cpu_versions/cp_decomposition_30mode_soliton_cpu` | nbconvert | pass | 1.32 h | 4 | 36.3 / 53.4 | 2026-11-28T15:16 |
+| `cpu_versions/full_field_vs_cp_modal_cpu` | nbconvert | pass | 18.9 min | 4 | 9.3 / 6.2 | 2026-11-29T11:21 |
 | `cpu_versions/manymode_prop_cpu` | nbconvert | pass | 3.28 h | 6 | 6.8 / 11.3 | 2026-11-28T13:21 |
 
-Total wall time: 5.39 h for 7 notebooks.
+Total wall time: 5.71 h for 8 notebooks.
 
-Not run at this size: `cpu_versions/cp_decomp_modecount_cpu`, `cpu_versions/full_field_vs_cp_modal_cpu`, `cpu_versions/stochastic_example_cpu`.
+Not run at this size: `cpu_versions/cp_decomp_modecount_cpu`, `cpu_versions/stochastic_example_cpu`.
 
 ## Key results
 
@@ -82,6 +83,23 @@ The `RESULT` lines that each notebook prints at its end.
 - `tied_cp_rank` = 202
 - `total_spectrum_vs_external` = 0.007451307827851731
 - `total_spectrum_vs_gpu_dense` = 0.0063918100072943755
+
+### `cpu_versions/full_field_vs_cp_modal_cpu`
+
+- `gpu_dense_mean_wavelength_nm` = 1576.7
+- `gpu_dense_rms_width_nm` = 36.4
+- `mean_wavelength_nm` = 1574.9
+- `modal_ms_per_step` = 895.0
+- `modal_seconds` = 1118.7
+- `rms_width_nm` = 33.7
+- `vs_gpu_0p0001_group_spectra` = 0.20017845216273508
+- `vs_gpu_0p0001_total_spectrum` = 0.09950081025456972
+- `vs_gpu_0p01_group_spectra` = 0.1994431414448635
+- `vs_gpu_0p01_total_spectrum` = 0.0986125737038198
+- `vs_gpu_dense_group_spectra` = 0.19987159889486367
+- `vs_gpu_dense_total_spectrum` = 0.09911272650706715
+- `vs_gpu_ff_group_spectra` = 0.1996564228064302
+- `vs_gpu_ff_total_spectrum` = 0.09884261007551798
 
 ### `cpu_versions/manymode_prop_cpu`
 
