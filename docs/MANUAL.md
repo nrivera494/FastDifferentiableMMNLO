@@ -167,10 +167,14 @@ Accessors: `get_temporal_field`, `get_spectral_field(solution; z, units)`,
 `photon_spectrum`, `photon_number`, `modal_energy` (nJ per mode and
 polarization), `time_axis`, `frequency_axis`, `wavelength_axis(grid, ω0)`.
 `z` is `:final` (default), `:initial`, `:all` (a trailing z axis) or a saved
-position; `solution.z` lists the saved positions. Observables
-(`SpectralPhotonNumber`, `FilterEnergy`, `BinEnergy`, `TemporalMoment`,
-`SpectralMoment`, `RatioObservable`, `HomodyneQuadrature`) give `value(obs,
-solution; z)` and the adjoint seed `terminal_condition(obs, solution)`.
+position; `solution.z` lists the saved positions. Spatial outputs
+(`get_spatial_field`, `get_spatiotemporal_field`,
+`get_spectrally_summed_spatial_intensity`) are `(y, x)` like the mode fields:
+`I[iy, ix]` is the value at `(x[ix], y[iy])`, as image plots expect.
+Observables (`SpectralPhotonNumber`, `FilterEnergy`, `BinEnergy`,
+`TemporalMoment`, `SpectralMoment`, `RatioObservable`, `HomodyneQuadrature`)
+give `value(obs, solution; z)` and the adjoint seed
+`terminal_condition(obs, solution)`.
 `save_mmgnlse_solution(path, solution)` and `load_mmgnlse_solution(path)`
 store a solution as JLD2 data with a checksummed TOML sidecar;
 `save_fiber_properties` and `load_fiber_properties` do the same for mode

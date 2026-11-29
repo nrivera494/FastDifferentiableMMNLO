@@ -21,7 +21,7 @@ function _mmgnlse_reconstruct_spatiotemporal(modal_field,
     ny, nx = size(modes, 1), size(modes, 2)
     ntrajectory = ndims(modal_field) == 4 ? size(modal_field, 4) : 1
     T = promote_type(eltype(modal_field), eltype(modes))
-    result = Array{T}(undef, nt, nx, ny, np, ntrajectory)
+    result = Array{T}(undef, nt, ny, nx, np, ntrajectory)
     flattened_modes = reshape(modes, ny * nx, nm)
     for trajectory in 1:ntrajectory, polarization in 1:np
         amplitudes = ndims(modal_field) == 4 ?
@@ -29,7 +29,7 @@ function _mmgnlse_reconstruct_spatiotemporal(modal_field,
             @view(modal_field[:, :, polarization])
         reconstructed = amplitudes * transpose(flattened_modes)
         result[:, :, :, polarization, trajectory] .=
-            permutedims(reshape(reconstructed, nt, ny, nx), (1, 3, 2))
+            reshape(reconstructed, nt, ny, nx)
     end
     return ndims(modal_field) == 4 ? result : dropdims(result; dims=5)
 end
@@ -39,8 +39,11 @@ end
 
 Reconstruct a polarization-resolved field from its modal amplitudes and the
 carrier mode profiles in `properties`. The returned axes are
-`time/frequency × x × y × polarization`; stochastic output adds trajectory
-last. `domain=:frequency` uses the centered angular-frequency ordering.
+`time/frequency × y × x × polarization`, with the transverse axes in the
+order of the mode fields: `field[k, iy, ix, p]` is the value at
+`(x[ix], y[iy])` for `x, y = mode_grid(properties)`. Stochastic output adds
+trajectory last. `domain=:frequency` uses the centered angular-frequency
+ordering.
 """
 function get_spatiotemporal_field(
     solution::Union{MMGNLSESolution,MMGNLSEAdjointSolution},
@@ -143,9 +146,7 @@ function _mmgnlse_reconstruct_spatial_sample(modal, sample::Integer,
     ny, nx = size(modes, 1), size(modes, 2)
     flattened_modes = reshape(modes, ny * nx, nmodes)
     reconstructed = flattened_modes * reshape(amplitudes, nmodes, :)
-    shaped = reshape(reconstructed, ny, nx, trailing_shape...)
-    permutation = (2, 1, ntuple(axis -> axis + 2, length(trailing_shape))...)
-    return permutedims(shaped, permutation)
+    return reshape(reconstructed, ny, nx, trailing_shape...)
 end
 
 function _mmgnlse_get_spatial_field(
@@ -175,9 +176,10 @@ end
 
 Reconstruct the complex transverse field at one time in ps or one absolute
 wavelength in metres. Exactly one of `time` and `wavelength` must be supplied;
-the nearest public grid sample is used. The result has axes `x × y`. With
-`z=:all`, saved z is retained after y. Stochastic output similarly retains any
-selected z and trajectory axes.
+the nearest public grid sample is used. The result has axes `y × x`, the
+order of the mode fields: `field[iy, ix]` is the value at `(x[ix], y[iy])`
+for `x, y = mode_grid(properties)`. With `z=:all`, saved z is retained after
+x. Stochastic output similarly retains any selected z and trajectory axes.
 
 For a scalar-polarization field, `polarization` may be omitted. For a linear
 x/y field it must be `:x`, `:y`, `1`, or `2`. The carrier mode profiles stored
@@ -242,10 +244,7 @@ function _mmgnlse_spectral_spatial_intensity(modal,
         intensity[:, batch] .+= vec(contribution)
     end
     intensity .= max.(intensity, zero(R))
-
-    shaped = reshape(intensity, ny, nx, trailing_shape...)
-    permutation = (2, 1, ntuple(axis -> axis + 2, length(trailing_shape))...)
-    return permutedims(shaped, permutation)
+    return reshape(intensity, ny, nx, trailing_shape...)
 end
 
 function _mmgnlse_get_spectrally_summed_spatial_intensity(
@@ -263,12 +262,14 @@ end
         solution, properties;
         polarization=nothing, z=:final, units=:power)
 
-Return `sum(abs2(field(x, y, omega, polarization)), omega)` with axes `x × y`.
-If a linear x/y polarization is present and `polarization` is omitted (or
-`:all`), the result is summed incoherently over both polarizations, as for a
-polarization-independent broadband detector. Pass `:x`, `:y`, `1`, or `2` to
-select one polarization. Saved-z and stochastic trajectory axes, when
-requested, follow y.
+Return `sum(abs2(field(x, y, omega, polarization)), omega)` with axes `y × x`,
+the order of the mode fields: `I[iy, ix]` is the value at `(x[ix], y[iy])`
+for `x, y = mode_grid(properties)`, so image plots take it as it is (rows y,
+columns x). If a linear x/y polarization is present and `polarization` is
+omitted (or `:all`), the result is summed incoherently over both
+polarizations, as for a polarization-independent broadband detector. Pass
+`:x`, `:y`, `1`, or `2` to select one polarization. Saved-z and stochastic
+trajectory axes, when requested, follow x.
 
 The sum uses the package's centered spectral field and its discrete FFT
 normalization without an additional frequency-bin factor. The carrier mode

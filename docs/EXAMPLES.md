@@ -114,7 +114,7 @@ E = modal_energy(solution)[:, 1]                                 # nJ per mode a
 @printf("%d steps in %.1f s; %.1f nJ, %.0f %% in mode 1\n",
         2000, seconds, sum(E), 100E[1] / sum(E))
 photons = photon_spectrum(solution; sum_modes=true)[:, 1, 1]     # photons per frequency bin
-beam = get_spectrally_summed_spatial_intensity(solution, props)  # (x, y) beam profile
+beam = get_spectrally_summed_spatial_intensity(solution, props)  # (y, x) beam profile
 x, y = mode_grid(props)
 
 file = joinpath(mktempdir(), "grin.jld2")
@@ -147,8 +147,8 @@ ax[1].set(ylabel="energy fraction")
 ax[1].legend()
 ax[2].plot(λ, 10log10.(photons ./ maximum(photons)))
 ax[2].set(xlim=(880, 1280), ylim=(-50, 3), xlabel="wavelength (nm)", ylabel="spectrum (dB)")
-ax[3].imshow(permutedims(beam), extent=1e6 .* (x[1], x[end], y[1], y[end]), origin="lower",
-             cmap="magma")                                       # imshow takes (y, x)
+ax[3].imshow(beam, extent=1e6 .* (x[1], x[end], y[1], y[end]), origin="lower",
+             cmap="magma")                                       # rows y, columns x
 ax[3].set(xlabel="x (µm)", ylabel="y (µm)")
 savefig("grin_modes.png")
 ```
@@ -214,8 +214,8 @@ for (k, z) in enumerate(solution.z)                              # input and out
     photons = photon_spectrum(solution; z, sum_modes=true)[:, 1, 1]
     ax[1].plot(λ, 10log10.(photons ./ maximum(photons)), label=name)
     beam = get_spectrally_summed_spatial_intensity(solution, props; z)
-    ax[k + 1].imshow(permutedims(beam), extent=1e6 .* (x[1], x[end], y[1], y[end]),
-                     origin="lower", cmap="magma")               # imshow takes (y, x)
+    ax[k + 1].imshow(beam, extent=1e6 .* (x[1], x[end], y[1], y[end]),
+                     origin="lower", cmap="magma")               # rows y, columns x
     ax[k + 1].set(xlim=(-40, 40), ylim=(-40, 40), xlabel="x (µm)", title=name)
 end
 ax[1].set(xlim=(1450, 1640), ylim=(-50, 3), xlabel="wavelength (nm)",
@@ -1275,7 +1275,7 @@ Figure (PyPlot):
 using PyPlot
 projected = sum(coefficients[k] .* fields[:, :, k] for k in eachindex(coefficients))
 output = get_spectrally_summed_spatial_intensity(solution, props)
-images = (abs2.(beam), abs2.(projected), permutedims(output))   # all (y, x)
+images = (abs2.(beam), abs2.(projected), output)                # all (y, x)
 names = ("launched beam", "its projection on 21 modes", "after 10 cm")
 fig, ax = subplots(1, 3, figsize=(6.5, 2.3), layout="constrained")
 for (panel, image, name) in zip(ax, images, names)

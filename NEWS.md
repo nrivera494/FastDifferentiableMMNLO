@@ -108,6 +108,17 @@ Every correction that changes numbers relative to v0 is listed under
   fiber ends (1 % at 100 steps in the Kerr-squeezing test); the split is second
   order at the same cost. Saved planes see only the noise generated before
   them.
+- **Spatial outputs are `(y, x)`, like the mode fields.**
+  `get_spectrally_summed_spatial_intensity`, `get_spatial_field` and
+  `get_spatiotemporal_field` (time/frequency × y × x × polarization) used
+  `(x, y)`, while `IndexProfile` samples, `mode_fields` and bend weights use
+  `(y, x)`. `I[iy, ix]` is now the value at `(x[ix], y[iy])`, so image plots
+  take it without `permutedims`; saved-z and trajectory axes follow x. Code
+  that transposed the v0 result must drop the transpose. The 1,035-mode
+  notebooks keep the `(x, y)` layout of their stored intensity maps and
+  transpose when reading or writing them. The experimental full-field solver
+  keeps its `(x, y)` grid order. The new `test/spatial_observables.jl` checks
+  the order on a rectangular grid with an elliptical core.
 
 ### Fixed
 

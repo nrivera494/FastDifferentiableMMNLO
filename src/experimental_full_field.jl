@@ -637,7 +637,8 @@ Return the complex `(x, y)` full field at the nearest requested time in ps or
 absolute wavelength in metres. Exactly one of `time` and `wavelength` must be
 provided. `z=:all` retains saved z after y. Polarization may be omitted or set
 to `1`; other values are rejected until vector full-field propagation is
-implemented.
+implemented. The full-field solver keeps its `(x, y)` grid order; the modal
+solutions' spatial observables use the mode fields' `(y, x)` order instead.
 """
 function get_spatial_field(
     solution::FullFieldMMGNLSESolution;

@@ -22,4 +22,5 @@ using PulsePropagation
     include("sensitivity.jl")
     include("vector_fd.jl")
     include("vector_fd_integration.jl")
+    include("spatial_observables.jl")
 end
