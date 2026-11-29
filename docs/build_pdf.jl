@@ -192,8 +192,8 @@ function git_description()
     catch
         "unknown"
     end
-    dirty = try
-        !isempty(readchomp(`git -C $repo status --porcelain -- src docs`))
+    dirty = try        # changes to the sources; the PDF this script writes does not count
+        !isempty(readchomp(`git -C $repo status --porcelain -- src docs ':(exclude)docs/MANUAL.pdf'`))
     catch
         false
     end
@@ -258,7 +258,7 @@ const PREAMBLE = raw"""
 \usepackage[export]{adjustbox}
 \graphicspath{{../}}
 \usepackage{caption}
-\captionsetup{font=small, labelfont={sf,bf}, labelsep=period, skip=3pt}
+\captionsetup{font=small, labelfont={sf,bf}, labelsep=period, skip=3pt, hypcap=false}
 \usepackage[most]{tcolorbox}
 \newtcolorbox{notebox}[1]{colback=codebg, colframe=accent!60, boxrule=0.6pt,
   arc=2pt, fonttitle=\sffamily\bfseries, title=#1}
