@@ -92,8 +92,9 @@ Every correction that changes numbers relative to v0 is listed under
   explicitly. A negative `alpha` (gain without its noise) is rejected when the
   loss reservoir is on. In `step_index_squeezing` the multimode Raman bath at
   300 K moves the long-pass Fano factor from −7.68 dB (input noise only, as
-  published) to −5.68 dB (`quantum_covariance`; a 100-trajectory matched
-  ensemble gives −5.30 ± 0.6 dB).
+  published) to −5.68 dB (`quantum_covariance`); a 1,000-trajectory matched
+  ensemble gives −5.72 ± 0.19 dB. The notebook's 100-trajectory ensembles
+  scatter by about ±0.6 dB (−5.30 and −4.29 dB in two runs).
 - **Ensemble random streams.** Each trajectory now draws from its own
   stream derived from `seed`, so results do not depend on the thread count.
   The sampled input noise is no longer kept unless `keep_input_noise=true`

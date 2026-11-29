@@ -4,8 +4,7 @@ Each example is a complete script: copy it into a file or the REPL of an
 environment that has `PulsePropagation` (example 8 also uses `FFTW`) and run
 it with threads, `julia -t auto`. The scripts print their key numbers; each
 output block is what the script printed on an M5 MacBook Pro with 4 threads,
-with its run time, while other jobs shared the machine (on an idle machine
-the times are shorter). `docs/run_examples.jl` runs them all (section 10 of
+with its run time. `docs/run_examples.jl` runs them all (section 10 of
 the reference), so they stay in step with the package. Where an example mirrors one of the notebooks
 in `example_notebooks/`, the notebook is named; the notebooks add figures and
 comparisons with published data.
@@ -47,7 +46,7 @@ spectra = abs2.(get_spectral_field(solution; z=:all))   # (frequency, mode, pol.
 λ = wavelength_axis(grid, ω0)                           # plot spectra[:, 1, 1, k] vs λ
 ```
 
-Output (5 s):
+Output (2 s):
 
 ```text
 peak power 5786 W, energy 656 pJ
@@ -101,11 +100,11 @@ same = get_spectral_field(restored) == get_spectral_field(solution)
 println("restored solution identical: ", same)
 ```
 
-Output (3.5 min):
+Output (44 s):
 
 ```text
 overlap: dense
-2000 steps in 211.2 s; 42.7 nJ, 23 % in mode 1
+2000 steps in 39.7 s; 42.7 nJ, 23 % in mode 1
 restored solution identical: true
 ```
 
@@ -148,11 +147,11 @@ energy_ratio = sum(abs2, get_temporal_field(solution)) / sum(abs2, A0)
 @printf("output/input energy %.6f\n", energy_ratio)
 ```
 
-Output (20 s):
+Output (8 s):
 
 ```text
 NodalOverlap(105 modes, 729 nodes, exact, GRIN Hermite-Gauss, order 27)
-105 modes, 200 steps: 12.6 s (63 ms per step on 4 threads)
+105 modes, 200 steps: 4.8 s (24 ms per step on 4 threads)
 output/input energy 0.999925
 ```
 
@@ -197,7 +196,7 @@ for P in (1.0, 1000.0, 2000.0, 4000.0)
 end
 ```
 
-Output (9 s):
+Output (4 s):
 
 ```text
 peak power     1 W: 0.0000 of the energy passes
@@ -237,7 +236,7 @@ for dip in (0.0, 2e-3)
 end
 ```
 
-Output (76 s):
+Output (7 s):
 
 ```text
 dip 0e+00: group delays relative to mode 1 (fs/m) 0.0, 36.4, 36.4, 82.0, 82.0, 74.8
@@ -256,17 +255,18 @@ coordinate, plus the elasto-optic correction — between the modes of the
 straight fiber. `UniformBend`, `BumpCurvature`, `ShaperSpline` and
 `PiecewiseCurvature` describe the curvature along the fiber. The bend is part
 of the linear step, which is exact for any step size, so a weak pulse can
-take long steps.
+take long steps; the nonlinear terms use the same kernels as a straight
+fiber.
 
 ```julia
 using PulsePropagation, Printf
 grid = TimeGrid(2^10, 10.0)
 domain = MMGNLSEDomain(degrees_of_freedom(:time, :space), grid)
 fiber = GRIN(; lambda0=1030e-9, core_radius=25e-6, NA=0.2)
-props = compute_fiber_properties(fiber, Silica(), 6)
+props = compute_fiber_properties(fiber, Silica(), 10)
 L = 0.05
 parameters = MMGNLSEParameters(domain, props; length=L)
-A0 = gaussian_pulse(domain, 6; peak_power=1.0, fwhm=0.5)        # weak, in mode 1
+A0 = gaussian_pulse(domain, 10; peak_power=1.0, fwhm=0.5)       # weak, in mode 1
 coupling = BendCoupling(fiber, props)
 for R in (0.10, 0.03, 0.01)                                     # bend radius (m)
     bend = Macrobend(coupling, UniformBend(R; stop=L))          # bent over the whole length
@@ -275,17 +275,17 @@ for R in (0.10, 0.03, 0.01)                                     # bend radius (m
 end
 ```
 
-Output (19 s):
+Output (3 s):
 
 ```text
 R = 10.0 cm: 100.0 % left in the fundamental mode
-R =  3.0 cm: 100.0 % left in the fundamental mode
-R =  1.0 cm:  87.1 % left in the fundamental mode
+R =  3.0 cm:  99.8 % left in the fundamental mode
+R =  1.0 cm:  84.2 % left in the fundamental mode
 ```
 
-Bends down to a few centimetres leave the fundamental mode intact; at 1 cm,
-13 % of the energy moves to higher-order modes. With ten modes the 1 cm
-figure is 84 %: the coupling reaches beyond the first three mode groups.
+Bends down to a few centimetres leave the fundamental mode nearly intact; at
+1 cm, 16 % of the energy moves to higher-order modes. Six modes (three mode
+groups) would give 13 %, so the coupling reaches the fourth group.
 
 ## 7. Compressing a tensor from other software
 
@@ -328,20 +328,20 @@ for (name, overlap) in (("CP", cp), ("tied CP", tied))
 end
 ```
 
-Output (4.7 min):
+Output (43 s):
 
 ```text
-CP: rank 55, error 1.0e-03 (fit 34 s)
-tied CP: rank 55, error 7.6e-04, symmetric true (fit 10 s)
-dense     96.9 ms per step
-CP        73.7 ms per step, output field error 5.2e-05
-tied CP   33.3 ms per step, output field error 3.9e-05
+CP: rank 55, error 1.0e-03 (fit 13 s)
+tied CP: rank 55, error 7.6e-04, symmetric true (fit 2 s)
+dense     14.3 ms per step
+CP         5.8 ms per step, output field error 5.2e-05
+tied CP    2.5 ms per step, output field error 3.9e-05
 ```
 
 A relative tensor error of 1e-3 leaves the output fields within 5e-5 of the
-dense result. The tied CP, evaluated by the symmetric kernel, is three times
-faster than the dense tensor here; the advantage grows with the number of
-modes, and CP overlaps are what the CUDA kernels take.
+dense result. The tied CP, evaluated by the symmetric kernel, is almost six
+times faster than the dense tensor here; the advantage grows with the number
+of modes, and CP overlaps are what the CUDA kernels take.
 
 ## 8. Shaping the input pulse by gradient ascent
 
@@ -411,7 +411,7 @@ end
 ascend(zeros(2))
 ```
 
-Output (46 s):
+Output (19 s):
 
 ```text
 3.1380e+08 photons beyond 1700 nm without shaping
@@ -444,16 +444,14 @@ graded-index fiber is one adjoint run. For GRIN fibers the overlap scales as
 result against finite differences that rebuild the fiber. They need steps
 of a few nanometres, because the output depends on the radius through
 intermodal beat phases, `Δβ L ≈ NA L / (n a)` ≈ 1,600 rad here, which change
-by about one radian per 15 nm. At such steps the Taylor coefficients above
-third order are too noisy (see the known issues in `NEWS.md`), so the fiber
-is built with `beta_order=3`; the adjoint does not need this.
+by about one radian per 15 nm.
 
 ```julia
 using PulsePropagation, Printf
 grid = TimeGrid(2^11, 8.0)
 domain = MMGNLSEDomain(degrees_of_freedom(:time, :space), grid)
 fiber(a) = GRIN(; lambda0=1030e-9, core_radius=a, NA=0.2)
-properties(a) = compute_fiber_properties(fiber(a), Silica(), 6; beta_order=3)
+properties(a) = compute_fiber_properties(fiber(a), Silica(), 6)
 a, L, dz = 25e-6, 0.3, 5e-4
 props = properties(a)
 parameters = MMGNLSEParameters(domain, props; length=L)
@@ -466,7 +464,7 @@ solution = solve_mmgnlse(A0, parameters, dz)
 adjoint = solve_adjoint(terminal_condition(J, solution), parameters, dz;
                         forward_solution=solution, parameter_gradients=true)
 g = get_parameter_gradients(adjoint)
-dβ = beta_sensitivity(fiber(a), Silica(), 6; parameter=:core_radius, beta_order=3)
+dβ = beta_sensitivity(fiber(a), Silica(), 6; parameter=:core_radius)
 dJda = sum(g.beta .* dβ) - parameters.n2 * g.n2 / a
 @printf("J = %.4e photons; dJ/dβ2 of mode 1 = %.3e per ps²/m; dJ/dn2 = %.3e per m²/W\n",
         value(J, solution), g.beta[3, 1, 1], g.n2)
@@ -477,11 +475,11 @@ fd = (4central(2.5e-9) - central(5e-9)) / 3                    # Richardson extr
 @printf("dJ/da: adjoint %.5e, finite difference %.5e per m\n", dJda, fd)
 ```
 
-Output (2 min):
+Output (21 s):
 
 ```text
-J = 3.2582e+10 photons; dJ/dβ2 of mode 1 = -4.156e+11 per ps²/m; dJ/dn2 = 7.592e+29 per m²/W
-dJ/da: adjoint -5.41923e+14, finite difference -5.42423e+14 per m
+J = 3.2534e+10 photons; dJ/dβ2 of mode 1 = -4.110e+11 per ps²/m; dJ/dn2 = 7.557e+29 per m²/W
+dJ/da: adjoint -5.39113e+14, finite difference -5.39633e+14 per m
 ```
 
 The two agree to 1e-3, the accuracy of the extrapolated differences: a
@@ -529,7 +527,7 @@ end
         matched.sources.raman[3, 3] / matched.mean[3])
 ```
 
-Output (2 min):
+Output (44 s):
 
 ```text
 long-pass edge   input only   + Raman    + 90 % detector
@@ -579,7 +577,7 @@ for (name, model) in (("input noise only", QuantumNoiseModel(raman=nothing)),
 end
 ```
 
-Output (15 s):
+Output (5 s):
 
 ```text
 input noise only     squeezed -14.64 dB, anti-squeezed 22.34 dB
@@ -634,7 +632,7 @@ for zLD in (1, 2, 4, 8)
 end
 ```
 
-Output (10 s):
+Output (3 s):
 
 ```text
 z/LD   vacuum (fs)  /theory   Gordon–Haus (fs)  /theory   Raman (fs)
@@ -684,7 +682,7 @@ stats = photon_statistics(ensemble, N)
         stats.fano[1], stats.covariance_error[1, 1] / stats.mean[1])
 ```
 
-Output (21 s):
+Output (8 s):
 
 ```text
 nsp = 1: Fano factor 247.2 (formula 247.2), noise figure 3.95 dB
@@ -736,10 +734,10 @@ correlation(C) = C[1, 2] / sqrt(C[1, 1] * C[2, 2])
         correlation(stats.covariance), correlation(qc.covariance))
 ```
 
-Output (10 min, most of it the ensemble):
+Output (2.2 min):
 
 ```text
-400 trajectories in 494 s on 4 threads
+400 trajectories in 122 s on 4 threads
 red half  Fano factor 0.949 ± 0.042, linearized 0.940
 blue half Fano factor 0.922 ± 0.052, linearized 0.931
 mode 1    Fano factor 1.258 ± 0.086, linearized 1.184
@@ -789,7 +787,7 @@ group_index = -(λ^2 / 2π) .* d.dbeta_dwavelength
         group_index[1], d.dbeta_dcore_radius[1])
 ```
 
-Output (25 s):
+Output (4 s):
 
 ```text
 exact          weak guidance   full vector (FD)
@@ -843,7 +841,7 @@ solution = solve_mmgnlse(A0, MMGNLSEParameters(domain, props; length=0.1), 1e-4)
 @printf("output energy %.2f nJ\n", sum(modal_energy(solution)))
 ```
 
-Output (20 s):
+Output (6 s):
 
 ```text
 99.9 % of the beam couples into the 21 modes
