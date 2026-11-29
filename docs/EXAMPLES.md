@@ -4,10 +4,13 @@ Each example is a complete script: copy it into a file or the REPL of an
 environment that has `PulsePropagation` (example 8 also uses `FFTW`) and run
 it with threads, `julia -t auto`. The scripts print their key numbers; each
 output block is what the script printed on an M5 MacBook Pro with 4 threads,
-with its run time. `docs/run_examples.jl` runs them all (section 10 of
-the reference), so they stay in step with the package. Where an example mirrors one of the notebooks
-in `example_notebooks/`, the notebook is named; the notebooks add figures and
-comparisons with published data.
+with its run time. A second, shorter script draws the example's figure from
+its variables with PyPlot (matplotlib); run it after the example. The
+notebooks' environment, `example_notebooks/Project.toml`, has both packages.
+`docs/run_examples.jl` runs the examples and draws the figures (section 10 of
+the reference), so they stay in step with the package. Where an example
+mirrors one of the notebooks in `example_notebooks/`, the notebook is named;
+the notebooks add comparisons with published data.
 
 ## 1. Soliton self-frequency shift in single-mode fiber
 
@@ -58,6 +61,27 @@ z = 4 m: mean wavelength 1565.1 nm
 z = 5 m: mean wavelength 1568.4 nm
 ```
 
+Figure (PyPlot):
+
+```julia
+using PyPlot
+power = abs2.(get_temporal_field(solution; z=:all))       # (time, mode, pol., z) in W
+fig, (left, right) = subplots(1, 2, figsize=(6.5, 2.5), layout="constrained")
+for (k, z) in enumerate(solution.z)
+    left.plot(1e9 .* λ, 10log10.(spectra[:, 1, 1, k] ./ maximum(spectra)),
+              label="$(round(Int, z)) m")
+    right.plot(time_axis(grid), 1e-3 .* power[:, 1, 1, k])
+end
+left.set(xlim=(1450, 1700), ylim=(-40, 3), xlabel="wavelength (nm)", ylabel="spectrum (dB)")
+left.legend()
+right.set(xlim=(-0.5, 1.5), xlabel="time (ps)", ylabel="power (kW)")
+savefig("soliton_shift.png")
+```
+
+![Spectrum and power of the shifting soliton](figures/soliton_shift.png)
+
+*Spectrum (left) and power (right) of the soliton every metre. The spectrum moves to longer wavelengths, and the pulse, slowed down by the anomalous dispersion, falls behind the frame that moves with the group velocity at 1550 nm.*
+
 The initial rate, 4.1 nm per metre, corresponds to $T_R \approx 2.9$ fs in
 Gordon's formula $d\Omega/dz = -8 T_R |\beta_2| / (15 T_0^4)$; the shift slows
 down as the soliton moves to longer wavelengths.
@@ -90,7 +114,7 @@ E = modal_energy(solution)[:, 1]                                 # nJ per mode a
 @printf("%d steps in %.1f s; %.1f nJ, %.0f %% in mode 1\n",
         2000, seconds, sum(E), 100E[1] / sum(E))
 photons = photon_spectrum(solution; sum_modes=true)[:, 1, 1]     # photons per frequency bin
-beam = get_spectrally_summed_spatial_intensity(solution, props)  # (y, x) beam profile
+beam = get_spectrally_summed_spatial_intensity(solution, props)  # (x, y) beam profile
 x, y = mode_grid(props)
 
 file = joinpath(mktempdir(), "grin.jld2")
@@ -108,10 +132,33 @@ overlap: dense
 restored solution identical: true
 ```
 
+Figure (PyPlot):
+
+```julia
+using PyPlot
+E0 = modal_energy(solution; z=:initial)[:, 1]                    # input energies (nJ)
+labels = ["HG$(l.nx)$(l.ny)" for l in props.modes.labels]
+λ = 1e9 .* wavelength_axis(grid, props.omega0)                   # nm
+fig, ax = subplots(1, 3, figsize=(6.5, 2.3), layout="constrained")
+ax[1].bar((1:10) .- 0.2, E0 ./ sum(E0); width=0.4, label="input")
+ax[1].bar((1:10) .+ 0.2, E ./ sum(E); width=0.4, label="output")
+ax[1].set_xticks(1:10, labels, rotation=90)
+ax[1].set(ylabel="energy fraction")
+ax[1].legend()
+ax[2].plot(λ, 10log10.(photons ./ maximum(photons)))
+ax[2].set(xlim=(880, 1280), ylim=(-50, 3), xlabel="wavelength (nm)", ylabel="spectrum (dB)")
+ax[3].imshow(permutedims(beam), extent=1e6 .* (x[1], x[end], y[1], y[end]), origin="lower",
+             cmap="magma")                                       # imshow takes (y, x)
+ax[3].set(xlabel="x (µm)", ylabel="y (µm)")
+savefig("grin_modes.png")
+```
+
+![Modal energies, spectrum and near field](figures/grin_modes.png)
+
+*Energy fraction of each mode at the input and the output (left), the output spectrum summed over the modes (centre) and the output near field (right).*
+
 The launch puts a sixth of the energy in each of the six modes; after 0.5 m
-the fundamental mode holds 23 %. Plot `photons` against
-`wavelength_axis(grid, props.omega0)` for the spectrum and `beam` over
-`x, y` for the near field.
+the fundamental mode holds 23 %.
 
 ## 3. Hundreds of modes on a laptop
 
@@ -154,6 +201,33 @@ NodalOverlap(105 modes, 729 nodes, exact, GRIN Hermite-Gauss, order 27)
 105 modes, 200 steps: 4.8 s (24 ms per step on 4 threads)
 output/input energy 0.999925
 ```
+
+Figure (PyPlot):
+
+```julia
+using PyPlot
+λ = 1e9 .* wavelength_axis(grid, props.omega0)                   # nm
+x, y = mode_grid(props)
+fig, ax = subplots(1, 3, figsize=(6.5, 2.2), layout="constrained")
+for (k, z) in enumerate(solution.z)                              # input and output
+    name = k == 1 ? "input" : "after 1 cm"
+    photons = photon_spectrum(solution; z, sum_modes=true)[:, 1, 1]
+    ax[1].plot(λ, 10log10.(photons ./ maximum(photons)), label=name)
+    beam = get_spectrally_summed_spatial_intensity(solution, props; z)
+    ax[k + 1].imshow(permutedims(beam), extent=1e6 .* (x[1], x[end], y[1], y[end]),
+                     origin="lower", cmap="magma")               # imshow takes (y, x)
+    ax[k + 1].set(xlim=(-40, 40), ylim=(-40, 40), xlabel="x (µm)", title=name)
+end
+ax[1].set(xlim=(1450, 1640), ylim=(-50, 3), xlabel="wavelength (nm)",
+          ylabel="spectrum (dB)")
+ax[1].legend(loc="upper left")
+ax[2].set_ylabel("y (µm)")
+savefig("many_modes.png")
+```
+
+![Spectrum and near fields of the 105-mode run](figures/many_modes.png)
+
+*Spectrum summed over the 105 modes (left) and the near field at the input (centre) and after 1 cm (right).*
 
 The 27 × 27 Gauss–Hermite nodes integrate the Kerr and Raman overlaps of
 these 105 modes exactly. The energy drops by 7.5e-5 because Raman
@@ -205,6 +279,36 @@ peak power  2000 W: 0.0184 of the energy passes
 peak power  4000 W: 0.0783 of the energy passes
 ```
 
+Figure (PyPlot):
+
+```julia
+using PyPlot
+function polarizer(P)                 # energy fraction and power behind the polarizer
+    A0 = gaussian_pulse(domain, 1; peak_power=P, fwhm=1.0, coefficients=[cos(θ) sin(θ)])
+    A = get_temporal_field(solve_mmgnlse(A0, parameters, 1e-3))
+    crossed = -sin(θ) .* A[:, 1, 1] .+ cos(θ) .* A[:, 1, 2]
+    return sum(abs2, crossed) / sum(abs2, A), abs2.(crossed)
+end
+powers = 500.0:500.0:8000.0
+results = Dict(P => polarizer(P) for P in powers)
+t = time_axis(grid)
+fig, (left, right) = subplots(1, 2, figsize=(6.5, 2.5), layout="constrained")
+left.plot(1e-3 .* powers, [results[P][1] for P in powers], "o-", ms=3)
+left.set(xlabel="peak power (kW)", ylabel="energy fraction passed")
+right.plot(t, exp.(-4log(2) .* t .^ 2), "k--", lw=0.8, label="input")
+for P in (2000.0, 4000.0, 6000.0)
+    passed = results[P][2]
+    right.plot(t, passed ./ maximum(passed), label="$(round(Int, P / 1000)) kW")
+end
+right.set(xlim=(-1.5, 1.5), xlabel="time (ps)", ylabel="passed power (normalized)")
+right.legend()
+savefig("polarization_rotation.png")
+```
+
+![Transmission through the crossed polarizer](figures/polarization_rotation.png)
+
+*Energy fraction behind the crossed polarizer against peak power (left): it grows as the square of the power at first and peaks near 7 kW, where the rotation at the pulse peak overshoots the best angle. The transmitted pulse (right) is shorter than the input because the peak of the pulse rotates most.*
+
 The transmitted fraction grows as the square of the power, as expected for a
 rotation proportional to the nonlinear phase.
 
@@ -227,9 +331,10 @@ function index(x, y; dip=2e-3)
     return sqrt(n_clad^2 + NA^2 * (1 - (r / a)^2)) - dip * exp(-(r / 1.5e-6)^2)
 end
 x = y = collect(range(-40e-6, 40e-6; length=129))
+solved = Dict()                                   # dip => fiber properties
 for dip in (0.0, 2e-3)
     profile = IndexProfile(x, y, [index(xi, yj; dip) for yj in y, xi in x]; lambda0=λ0)
-    props = compute_fiber_properties(profile, Silica(), 6)
+    props = solved[dip] = compute_fiber_properties(profile, Silica(), 6)
     delays = 1e3 .* (props.beta.coefficients[2, :] .- props.beta.coefficients[2, 1])
     @printf("dip %.0e: group delays relative to mode 1 (fs/m) %s\n", dip,
             join(round.(delays; digits=1), ", "))
@@ -243,10 +348,41 @@ dip 0e+00: group delays relative to mode 1 (fs/m) 0.0, 36.4, 36.4, 82.0, 82.0, 7
 dip 2e-03: group delays relative to mode 1 (fs/m) 0.0, 786.6, 786.6, 974.1, 967.1, 142.6
 ```
 
-The dip lowers the index where LP01 and LP02 peak and spreads the modal
-group delays from about 80 fs/m to almost 1 ps/m. The square grid keeps only
-fourfold symmetry, which leaves the LP11 pair degenerate but splits the
-LP21 pair; the dip, three grid cells wide, makes that visible (7 fs/m).
+Figure (PyPlot):
+
+```julia
+using PyPlot
+xs = range(-30e-6, 30e-6; length=601)
+middle = (length(y) + 1) ÷ 2                                     # the row y = 0
+fig, (left, right) = subplots(1, 2, figsize=(6.5, 2.4), layout="constrained")
+for (dip, style) in ((0.0, "-"), (2e-3, "--"))
+    left.plot(1e6 .* xs, [index(xi, 0.0; dip) - n_clad for xi in xs], "k" * style,
+              label="dip $dip")
+    fields = solved[dip].modes.fields                            # (y, x, mode)
+    # of modes 4 to 6 (LP02 and the LP21 pair), LP02 is the one bright at the centre
+    lp02 = 3 + argmax([abs2(fields[middle, middle, k]) for k in 4:6])
+    for (k, name, color) in ((1, "LP01", "C0"), (lp02, "LP02", "C1"))
+        right.plot(1e6 .* x, 1e-12 .* abs2.(fields[middle, :, k]), style, color=color,
+                   label=(dip == 0 ? name : nothing))
+    end
+end
+left.set(xlim=(-30, 30), xlabel="x (µm)", ylabel="n − n_clad")
+left.legend()
+right.set(xlim=(-20, 20), xlabel="x (µm)", ylabel="|f|² on y = 0 (µm⁻²)")
+right.legend()
+savefig("index_dip.png")
+```
+
+![Index profiles and mode intensities with and without the dip](figures/index_dip.png)
+
+*Index profile through the core centre (left) and the intensity of LP01 and LP02 along the same line (right), without (solid) and with (dashed) the central dip.*
+
+The dip lowers the index where LP01 and LP02 peak. The modes with a node at
+the centre (LP11 and LP21) are then delayed by almost 1 ps/m relative to
+LP01, instead of at most 82 fs/m, while LP02 (mode 4 without the dip, mode 6
+with it) stays within 150 fs/m. The square grid keeps only fourfold symmetry,
+which leaves the LP11 pair degenerate but splits the LP21 pair by 7 fs/m,
+with or without the dip.
 
 ## 6. A bent fiber
 
@@ -268,9 +404,10 @@ L = 0.05
 parameters = MMGNLSEParameters(domain, props; length=L)
 A0 = gaussian_pulse(domain, 10; peak_power=1.0, fwhm=0.5)       # weak, in mode 1
 coupling = BendCoupling(fiber, props)
+output = Dict()                                         # R => output energy per mode
 for R in (0.10, 0.03, 0.01)                                     # bend radius (m)
     bend = Macrobend(coupling, UniformBend(R; stop=L))          # bent over the whole length
-    E = modal_energy(solve_mmgnlse(A0, parameters, 1e-3; bend))[:, 1]
+    E = output[R] = modal_energy(solve_mmgnlse(A0, parameters, 1e-3; bend))[:, 1]
     @printf("R = %4.1f cm: %5.1f %% left in the fundamental mode\n", 100R, 100E[1] / sum(E))
 end
 ```
@@ -283,9 +420,40 @@ R =  3.0 cm:  99.8 % left in the fundamental mode
 R =  1.0 cm:  84.2 % left in the fundamental mode
 ```
 
-Bends down to a few centimetres leave the fundamental mode nearly intact; at
-1 cm, 16 % of the energy moves to higher-order modes. Six modes (three mode
-groups) would give 13 %, so the coupling reaches the fourth group.
+Figure (PyPlot):
+
+```julia
+using PyPlot
+first_5mm = MMGNLSEParameters(domain, props; length=5e-3)
+labels = ["HG$(l.nx)$(l.ny)" for l in props.modes.labels]
+fig, (left, right) = subplots(1, 2, figsize=(6.5, 2.5), layout="constrained")
+for (i, R) in enumerate((0.10, 0.03, 0.01))
+    bend = Macrobend(coupling, UniformBend(R; stop=5e-3))
+    start = solve_mmgnlse(A0, first_5mm, 1e-3; bend, saveat=2e-5) # sampled every 20 µm
+    E = modal_energy(start; z=:all)[:, 1, :]                       # (mode, z)
+    left.plot(1e3 .* start.z, 100 .* E[1, :] ./ vec(sum(E; dims=1)),
+              label="R = $(round(Int, 100R)) cm")
+    right.bar((1:10) .+ 0.27 * (i - 2), output[R] ./ sum(output[R]); width=0.27)
+end
+left.set(xlabel="z (mm)", ylabel="energy in HG00 (%)")
+left.legend()
+right.set(yscale="log", ylim=(1e-8, 2), ylabel="energy fraction at the output")
+right.set_xticks(1:10, labels, rotation=90)
+savefig("bend.png")
+```
+
+![Mode coupling in the bent fiber](figures/bend.png)
+
+*Energy in HG00 over the first 5 mm of the bend, sampled every 20 µm (left), and the energy of every mode at the 5 cm output (right; same colours). A bend in the x–z plane couples only modes with the same y order.*
+
+In a graded-index fiber a bend tilts the parabolic index profile, which moves
+its axis sideways. The launched beam, now off centre, swings about the new
+axis with the self-imaging period of the fiber, about 1.1 mm whatever the
+radius. The fundamental mode loses energy and regains it every period: up to
+half of it at R = 1 cm, 7 % at 3 cm and under 1 % at 10 cm. The printed
+fractions are snapshots of this cycle at the end of the fiber. An off-centre
+beam contains every mode that varies along x, so the coupling reaches the
+fourth mode group (HG30 holds 1 % at R = 1 cm).
 
 ## 7. Compressing a tensor from other software
 
@@ -321,8 +489,10 @@ function propagate(overlap; L=0.1, dz=1e-4)
 end
 reference, dense_ms = propagate(S)
 @printf("dense    %5.1f ms per step\n", dense_ms)
+outputs = Dict()                                                # name => output field
 for (name, overlap) in (("CP", cp), ("tied CP", tied))
     A, ms = propagate(overlap)
+    outputs[name] = A
     difference = sqrt(sum(abs2, A - reference) / sum(abs2, reference))
     @printf("%-8s %5.1f ms per step, output field error %.1e\n", name, ms, difference)
 end
@@ -337,6 +507,28 @@ dense     14.3 ms per step
 CP         5.8 ms per step, output field error 5.2e-05
 tied CP    2.5 ms per step, output field error 3.9e-05
 ```
+
+Figure (PyPlot):
+
+```julia
+using PyPlot
+λ = 1e9 .* wavelength_axis(grid, props.omega0)                   # nm
+spectrum(A) = vec(sum(abs2, A; dims=(2, 3)))                     # summed over the modes
+peak = maximum(spectrum(reference))
+fig, ax = subplots(figsize=(4.6, 2.6), layout="constrained")
+ax.plot(λ, 10log10.(spectrum(reference) ./ peak), label="dense tensor")
+for name in ("CP", "tied CP")
+    ax.plot(λ, 10log10.(spectrum(outputs[name] - reference) ./ peak), lw=0.8,
+            label="difference, $name")
+end
+ax.set(xlim=(1450, 1650), ylim=(-140, 5), xlabel="wavelength (nm)", ylabel="spectrum (dB)")
+ax.legend()
+savefig("compression.png")
+```
+
+![Output spectrum, compression errors and step times](figures/compression.png)
+
+*Output spectrum, summed over the modes, with the dense tensor, and the spectra of the differences of the compressed runs from it, on the same scale.*
 
 A relative tensor error of 1e-3 leaves the output fields within 5e-5 of the
 dense result. The tied CP, evaluated by the symmetric kernel, is almost six
@@ -392,6 +584,7 @@ fd = (value(J, solve_mmgnlse(input(δ), parameters, dz)) -
 
 # Shaper phase p[1] GDD/(1000 fs²) and p[2] TOD/(10,000 fs³); chain rule dJ/dp = Bᵀ dJ/dφ
 B = hcat(1e-3 .* Ω .^ 2 ./ 2, 1e-5 .* Ω .^ 3 ./ 6)
+history = [1.0]                                                  # J/J0 after each iteration
 function ascend(p; iterations=8, step=1.0)
     J_now, g = objective_and_gradient(B * p)
     for iteration in 1:iterations
@@ -403,12 +596,13 @@ function ascend(p; iterations=8, step=1.0)
         else
             step /= 2
         end
+        push!(history, J_now / J0)
         @printf("iteration %d: GDD %+6.0f fs², TOD %+5.0f fs³: %.2f× the photons\n",
                 iteration, 1e3p[1], 1e4p[2], J_now / J0)
     end
     return p
 end
-ascend(zeros(2))
+p = ascend(zeros(2))
 ```
 
 Output (19 s):
@@ -425,6 +619,28 @@ iteration 6: GDD  -3640 fs², TOD  +671 fs³: 2.25× the photons
 iteration 7: GDD  -3424 fs², TOD  +636 fs³: 2.27× the photons
 iteration 8: GDD  -3424 fs², TOD  +636 fs³: 2.27× the photons
 ```
+
+Figure (PyPlot):
+
+```julia
+using PyPlot
+photons(φ) = photon_spectrum(solve_mmgnlse(input(φ), parameters, dz))[:, 1, 1]
+unshaped, shaped = photons(zeros(grid.nt)), photons(B * p)
+fig, (left, right) = subplots(1, 2, figsize=(6.5, 2.5), layout="constrained",
+                              width_ratios=(2, 1))
+left.axvspan(1700, 2000, color="0.92")
+left.plot(1e9 .* λ, 10log10.(unshaped ./ maximum(unshaped)), label="no shaping")
+left.plot(1e9 .* λ, 10log10.(shaped ./ maximum(unshaped)), label="best GDD and TOD")
+left.set(xlim=(1400, 1900), ylim=(-50, 5), xlabel="wavelength (nm)", ylabel="spectrum (dB)")
+left.legend()
+right.plot(0:length(history)-1, history, "o-", ms=3)
+right.set(xticks=0:2:8, xlabel="iteration", ylabel="photons beyond 1700 nm (relative)")
+savefig("pulse_shaping.png")
+```
+
+![Output spectra with and without shaping](figures/pulse_shaping.png)
+
+*Output spectra without shaping and with the best shaper setting, on the same scale; the shaded band is the objective (left). Photons beyond 1700 nm at each iteration (right).*
 
 The shaper removes most of the laser's chirp but not all of it: the best
 net GDD, about +580 fs², pre-chirps the pulse slightly so that it compresses
@@ -469,7 +685,8 @@ dJda = sum(g.beta .* dβ) - parameters.n2 * g.n2 / a
 @printf("J = %.4e photons; dJ/dβ2 of mode 1 = %.3e per ps²/m; dJ/dn2 = %.3e per m²/W\n",
         value(J, solution), g.beta[3, 1, 1], g.n2)
 
-J_at(r) = value(J, solve_mmgnlse(A0, MMGNLSEParameters(domain, properties(r); length=L), dz))
+J_at(r) = value(J, solve_mmgnlse(A0, MMGNLSEParameters(domain, properties(r); length=L),
+                                 dz))
 central(h) = (J_at(a + h) - J_at(a - h)) / 2h
 fd = (4central(2.5e-9) - central(5e-9)) / 3                    # Richardson extrapolation
 @printf("dJ/da: adjoint %.5e, finite difference %.5e per m\n", dJda, fd)
@@ -482,12 +699,33 @@ J = 3.2534e+10 photons; dJ/dβ2 of mode 1 = -4.110e+11 per ps²/m; dJ/dn2 = 7.55
 dJ/da: adjoint -5.39113e+14, finite difference -5.39633e+14 per m
 ```
 
-The two agree to 1e-3, the accuracy of the extrapolated differences: a
-1 µm wider core costs 1.7 % of the photons beyond 1060 nm, through the lower
-intensity (the overlap scales as 1/a) and the shifted modal dispersion. The
-adjoint gives the derivative for every design parameter from one backward
-sweep; finite differences need two fiber builds and two runs per parameter
-and step.
+Figure (PyPlot):
+
+```julia
+using PyPlot
+h = (-40:5:40) .* 1e-9                                           # change of core radius (m)
+J_scan = [J_at(a + hi) for hi in h]                              # a new fiber and run each
+J_a = value(J, solution)
+fig, ax = subplots(figsize=(4.6, 2.6), layout="constrained")
+ax.plot(1e9 .* h, 1e3 .* (J_scan ./ J_a .- 1), "o-", ms=3, lw=0.8,
+        label="new fiber and run")
+ax.plot(1e9 .* h, 1e3 .* dJda .* h ./ J_a, "--", label="adjoint gradient")
+ax.set(xlabel="change of core radius (nm)", ylabel="relative change of J (10⁻³)")
+ax.legend()
+savefig("radius_gradient.png")
+```
+
+![Photons beyond 1060 nm against the core radius](figures/radius_gradient.png)
+
+*Relative change of the photons beyond 1060 nm for core radii near 25 µm, each from a new fiber build and run, and the tangent given by the adjoint gradient. The tangent holds within a few nanometres; further out the slope changes on the scale over which the intermodal beat phases change by a radian, so secants over tens of nanometres overestimate the local slope by about 40 %.*
+
+The two agree to 1e-3, the accuracy of the extrapolated differences. The
+local sensitivity is −1.7 % of the photons beyond 1060 nm per micrometre of
+radius, through the lower intensity (the overlap scales as 1/a) and the
+shifted modal dispersion; the figure shows that it holds over a few
+nanometres only. The adjoint gives the derivative for every design parameter
+from one backward sweep; finite differences need two fiber builds and two
+runs per parameter and step.
 
 ## 10. Squeezing by spectral filtering
 
@@ -539,6 +777,40 @@ long-pass edge   input only   + Raman    + 90 % detector
 Raman share at 1370.7 nm: 0.100 shot-noise units
 ```
 
+Figure (PyPlot):
+
+```julia
+using PyPlot
+fine = range(1365e-9, 1378e-9; length=27)                        # edges in 0.5 nm steps
+scan = quantum_covariance([SpectralPhotonNumber(filter=Float64.(λ .>= e)) for e in fine],
+                          solution)                              # one adjoint per edge
+fano(C, i) = C[i, i] / scan.mean[i]
+F_input = [fano(scan.sources.input, i) for i in eachindex(fine)] # the input part alone
+F_raman = [fano(scan.covariance, i) for i in eachindex(fine)]
+photons = photon_spectrum(solution; sum_modes=true)[:, 1, 1]
+fig, (left, right) = subplots(1, 2, figsize=(6.5, 2.5), layout="constrained")
+left.plot(1e9 .* λ, 10log10.(photons ./ maximum(photons)))
+for edge in edges
+    left.axvline(1e9 * edge, color="0.6", lw=0.6, ls=":")
+end
+left.set(xlim=(1340, 1440), ylim=(-50, 3), xlabel="wavelength (nm)",
+         ylabel="output spectrum (dB)")
+right.plot(1e9 .* fine, 10log10.(F_input), label="input noise only")
+right.plot(1e9 .* fine, 10log10.(F_raman), label="+ Raman noise")
+right.plot(1e9 .* fine, 10log10.(1 .+ 0.9 .* (F_raman .- 1)), label="+ 90 % detector")
+for (qc, color) in ((input_only, "C0"), (matched, "C1"), (detected, "C2"))
+    right.plot(1e9 .* collect(edges), [dB(qc, i) for i in eachindex(edges)], "o", ms=3,
+               color=color)                                      # the printed values
+end
+right.set(ylim=(-10, 2.5), xlabel="long-pass edge (nm)", ylabel="Fano factor (dB)")
+right.legend(loc="upper center")
+savefig("filter_squeezing.png")
+```
+
+![Output spectrum and Fano factor against the filter edge](figures/filter_squeezing.png)
+
+*Output spectrum with the five long-pass edges (left), and the Fano factor of the photons beyond the edge against its position (right): lines from a scan in 0.5 nm steps, dots the printed values.*
+
 At the published edge, 1370.7 nm, input noise alone gives −7.68 dB, as in
 v0; the matched Raman noise adds 0.1 shot-noise units and leaves −5.68 dB.
 It also moves the best edge: among these, 1373 nm without Raman noise and
@@ -568,9 +840,11 @@ solution = solve_mmgnlse(A0, parameters, 1e-3)
 B = get_spectral_field(solution; units=:photon)            # photon-normalized output
 LO = B ./ norm(B)                                          # mode-matched local oscillator
 quadratures = (HomodyneQuadrature(LO; phase=0.0), HomodyneQuadrature(LO; phase=π / 2))
+covariances = []                                           # (name, 2 × 2 covariance)
 for (name, model) in (("input noise only", QuantumNoiseModel(raman=nothing)),
                       ("with Raman noise", QuantumNoiseModel()))
     qc = quantum_covariance(quadratures, solution; noise_model=model)
+    push!(covariances, (name, qc.covariance))
     V = eigvals(Symmetric(qc.covariance))
     @printf("%-20s squeezed %6.2f dB, anti-squeezed %5.2f dB\n", name,
             10log10(4V[1]), 10log10(4V[2]))
@@ -583,6 +857,29 @@ Output (5 s):
 input noise only     squeezed -14.64 dB, anti-squeezed 22.34 dB
 with Raman noise     squeezed  -9.68 dB, anti-squeezed 22.68 dB
 ```
+
+Figure (PyPlot):
+
+```julia
+using PyPlot
+δ = range(-0.1, 0.1; length=801)            # oscillator phase from the squeezed quadrature
+fig, ax = subplots(figsize=(4.6, 2.6), layout="constrained")
+for (name, C) in covariances
+    v = eigvecs(Symmetric(C))[:, 1]                              # direction of least noise
+    φ = atan(v[2], v[1]) .+ δ
+    noise = @. C[1, 1] * cos(φ)^2 + C[2, 2] * sin(φ)^2 + 2C[1, 2] * sin(φ) * cos(φ)
+    ax.plot(1e3 .* δ, 10log10.(4 .* noise), label=name)
+end
+ax.axhline(0, color="0.5", lw=0.6)                               # vacuum
+ax.set(xlabel="oscillator phase from the squeezed quadrature (mrad)",
+       ylabel="noise relative to vacuum (dB)")
+ax.legend()
+savefig("quadrature_squeezing.png")
+```
+
+![Quadrature noise against the oscillator phase](figures/quadrature_squeezing.png)
+
+*Noise of the homodyne quadrature against the oscillator phase, measured from the squeezed quadrature, relative to vacuum. Keeping most of the squeezing takes a phase held to about ±10 mrad.*
 
 Over about four soliton periods the input vacuum alone would allow 14.6 dB
 of squeezing in the best quadrature; the Raman phonon bath at 300 K (the
@@ -616,6 +913,7 @@ n0 = 2P0 * τ * 1e-12 / (ħ * ω0 * 1e12)      # photons in the soliton
 g = 1e-3                                    # gain = loss (1/m)
 beta = TaylorBeta(reshape([0.0, 0.0, β2], :, 1))
 raman = BandLimited(AgarwalRaman())
+rows = []                                   # (z/LD, vacuum, Gordon–Haus, Raman) in ps²
 println("z/LD   vacuum (fs)  /theory   Gordon–Haus (fs)  /theory   Raman (fs)")
 for zLD in (1, 2, 4, 8)
     L = zLD * LD
@@ -627,6 +925,7 @@ for zLD in (1, 2, 4, 8)
     vacuum_theory = τ^2 * (π^2 / 12 + zLD^2 / 3) / n0
     gh_theory = τ^2 * g * (π^2 / 6 * L + 2 / 9 * L^3 / LD^2) / n0
     raman_part = qc.sources.raman[1]
+    push!(rows, (zLD, vacuum, gh, raman_part))
     @printf("%3d   %9.3f    %7.4f   %12.3f      %7.4f   %9.3f\n", zLD, 1e3sqrt(vacuum),
             vacuum / vacuum_theory, 1e3sqrt(gh), gh / gh_theory, 1e3sqrt(raman_part))
 end
@@ -641,6 +940,30 @@ z/LD   vacuum (fs)  /theory   Gordon–Haus (fs)  /theory   Raman (fs)
   4       0.560     1.0000          0.515       1.0000       0.258
   8       1.063     1.0001          1.272       1.0001       0.730
 ```
+
+Figure (PyPlot):
+
+```julia
+using PyPlot
+zs = 10 .^ range(-0.3, 1; length=100)                            # z / LD
+fs(variance) = 1e3 .* sqrt.(variance)                            # rms jitter in fs
+fig, ax = subplots(figsize=(4.6, 2.8), layout="constrained")
+ax.plot(zs, fs(τ^2 .* (π^2 / 12 .+ zs .^ 2 ./ 3) ./ n0), "C0", lw=0.8)
+ax.plot(zs, fs(τ^2 * g * LD .* (π^2 / 6 .* zs .+ 2 / 9 .* zs .^ 3) ./ n0), "C1", lw=0.8)
+for (j, name) in ((2, "input vacuum"), (3, "Gordon–Haus"), (4, "Raman bath"))
+    ax.plot(first.(rows), [fs(r[j]) for r in rows], "o", color="C$(j - 2)", ms=4,
+            label=name)
+end
+ax.set(xscale="log", yscale="log", xlabel="z / dispersion length",
+       ylabel="timing jitter (fs)")
+ax.set_xticks([0.5, 1, 2, 4, 8], ["0.5", "1", "2", "4", "8"])
+ax.legend()
+savefig("timing_jitter.png")
+```
+
+![Timing jitter from each noise source](figures/timing_jitter.png)
+
+*Root-mean-square timing jitter from each source (dots) and the soliton perturbation theory for the vacuum and Gordon–Haus parts (lines).*
 
 The vacuum and Gordon–Haus parts agree with soliton perturbation theory to
 1e-4. The Gordon–Haus part, which grows as $z^{3/2}$, overtakes the vacuum
@@ -690,6 +1013,44 @@ nsp = 2: Fano factor 493.4 (formula 493.4), noise figure 6.95 dB
 ensemble, nsp = 1, 8000 trajectories: Fano factor 249.3 ± 4.1
 ```
 
+Figure (PyPlot):
+
+```julia
+using PyPlot
+lengths = range(0.05, L; length=12)
+NF = zeros(length(lengths), 2)                                   # noise figures, nsp = 1, 2
+for (i, ℓ) in enumerate(lengths)
+    piece = MMGNLSEParameters(domain; length=ℓ, beta, S=1 / 50e-12, n2=0.0, omega0=ω0,
+                              alpha=α, gain=g)
+    amplified = solve_mmgnlse(A0, piece, ℓ / 200)
+    for (j, nsp) in enumerate((1.0, 2.0))
+        qc = quantum_covariance(N, amplified;
+                                noise_model=QuantumNoiseModel(gain=GainBath(nsp=nsp)))
+        NF[i, j] = qc.covariance[1, 1] / qc.mean[1] / exp((g - α) * ℓ)
+    end
+end
+gains = exp.((g - α) .* lengths)
+smooth = exp.((g - α) .* range(0, L; length=200))               # for the formula
+F, σF = stats.fano[1], stats.covariance_error[1, 1] / stats.mean[1]
+fig, ax = subplots(figsize=(4.6, 2.8), layout="constrained")
+for (j, nsp) in enumerate((1.0, 2.0))
+    formula = (1 .+ 2nsp * g .* (smooth .- 1) ./ (g - α)) ./ smooth
+    ax.plot(10log10.(smooth), 10log10.(formula), color="C$(j - 1)", lw=0.8)
+    ax.plot(10log10.(gains), 10log10.(NF[:, j]), "o", ms=3, color="C$(j - 1)",
+            label="nsp = $(Int(nsp))")
+end
+ax.errorbar(10log10(G), 10log10(F / G), yerr=10 / log(10) * σF / F, fmt="s", ms=4,
+            color="k", label="ensemble, nsp = 1")
+ax.axhline(10log10(2), color="0.5", lw=0.6, ls=":")              # 3 dB
+ax.set(xticks=0:5:20, xlabel="net gain (dB)", ylabel="noise figure (dB)")
+ax.legend()
+savefig("amplifier_noise.png")
+```
+
+![Noise figure against net gain](figures/amplifier_noise.png)
+
+*Noise figure against net gain, from quantum_covariance (dots) and the formula (lines), with the ensemble at 20 dB; the dotted line is the 3 dB limit of an ideal high-gain amplifier.*
+
 With distributed loss the effective inversion is $n_{sp} g/(g - \alpha) = 1.25$
 for $n_{sp} = 1$, so the noise figure exceeds the 3 dB quantum limit by
 about 1 dB.
@@ -723,7 +1084,8 @@ counts = (red, blue, mode1)
 seconds = @elapsed ensemble = solve_mmgnlse_stochastic(A0, parameters, dz, 400;
                                                        seed=1, store=:final)
 stats = photon_statistics(ensemble, counts...; efficiency=0.8)
-qc = quantum_covariance(counts, solve_mmgnlse(A0, parameters, dz); efficiency=0.8)
+solution = solve_mmgnlse(A0, parameters, dz)                    # the mean field
+qc = quantum_covariance(counts, solution; efficiency=0.8)
 @printf("400 trajectories in %.0f s on %d threads\n", seconds, Threads.nthreads())
 for (i, name) in enumerate(("red half", "blue half", "mode 1"))
     @printf("%-9s Fano factor %.3f ± %.3f, linearized %.3f\n", name, stats.fano[i],
@@ -743,6 +1105,32 @@ blue half Fano factor 0.922 ± 0.052, linearized 0.931
 mode 1    Fano factor 1.258 ± 0.086, linearized 1.184
 red-blue correlation: ensemble 0.075, linearized 0.070
 ```
+
+Figure (PyPlot):
+
+```julia
+using PyPlot
+photons = photon_spectrum(solution; sum_modes=true)[:, 1, 1]
+fig, (left, right) = subplots(1, 2, figsize=(6.5, 2.5), layout="constrained")
+left.axvspan(1030, 1200, color="C3", alpha=0.12)                 # red half
+left.axvspan(800, 1030, color="C0", alpha=0.12)                  # blue half
+left.plot(1e9 .* λ, 10log10.(photons ./ maximum(photons)), "k")
+left.set(xlim=(930, 1150), ylim=(-50, 3), xlabel="wavelength (nm)",
+         ylabel="mean spectrum (dB)")
+errors = [stats.covariance_error[i, i] / stats.mean[i] for i in 1:3]
+right.errorbar((1:3) .- 0.08, stats.fano, yerr=errors, fmt="o", ms=4, label="ensemble")
+right.plot((1:3) .+ 0.08, [qc.covariance[i, i] / qc.mean[i] for i in 1:3], "s", ms=4,
+           label="quantum_covariance")
+right.axhline(1, color="0.5", lw=0.6)                            # shot noise
+right.set_xticks(1:3, ["red half", "blue half", "mode 1"])
+right.set(ylabel="Fano factor behind the detector")
+right.legend()
+savefig("ensemble_statistics.png")
+```
+
+![Mean spectrum and photon-number statistics](figures/ensemble_statistics.png)
+
+*Mean output spectrum with the two halves that are counted (left), and the Fano factors from the ensemble, with statistical errors, and from the linearized covariance (right).*
 
 Both halves of the spectrum stay below shot noise even behind the 80 %
 detector, while the photon number of mode 1 alone fluctuates above it, as
@@ -801,6 +1189,35 @@ weak-guidance mode labels: HE11, HE11, HE21, HE21, TM01, TE01
 group index of HE11: 1.46453; dβ/da of HE11: 5.0500e+09 1/m per m
 ```
 
+Figure (PyPlot):
+
+```julia
+using PyPlot
+x, y = 1e6 .* fd.x, 1e6 .* fd.y                                  # µm
+X, Y = [xi for yi in y, xi in x], [yi for yi in y, xi in x]
+transverse(k) = (real.(fd.E[:, :, 1, k]), real.(fd.E[:, :, 2, k]))
+radial(Ex, Ey) = sum(abs2, (X .* Ex .+ Y .* Ey) ./ hypot.(X, Y)) /
+                 (sum(abs2, Ex) + sum(abs2, Ey))
+keep = findall(abs.(x) .< 7.5)                                   # cells near the core
+arrows = keep[1:cld(length(keep), 10):end]
+fig, ax = subplots(2, 3, figsize=(6.5, 4.4), layout="constrained")
+for (k, panel) in enumerate(permutedims(ax))
+    Ex, Ey = transverse(k)
+    r = radial(Ex, Ey)                                           # radial share of |E|²
+    family = k <= 2 ? "HE11" : r > 0.9 ? "TM01" : r < 0.1 ? "TE01" : "HE21"
+    panel.imshow((Ex .^ 2 .+ Ey .^ 2)[keep, keep], origin="lower", cmap="magma",
+                 extent=(x[keep[1]], x[keep[end]], y[keep[1]], y[keep[end]]))
+    panel.quiver(x[arrows], y[arrows], Ex[arrows, arrows], Ey[arrows, arrows],
+                 color="white", pivot="mid")
+    panel.set(title="mode $k: $family", xticks=[], yticks=[])
+end
+savefig("vector_modes.png")
+```
+
+![Transverse electric fields of the six full-vector modes](figures/vector_modes.png)
+
+*Transverse electric field of the six finite-difference modes, 15 µm across: intensity, and the field direction as arrows. The radial share of the field tells TM01 (radial) and TE01 (azimuthal) from HE21.*
+
 The first column is the exact effective index, in decreasing order: HE11
 twice, TE01, TM01, then HE21 twice. Weak guidance is within 6e-7 of it, and
 exact for TE01, whose characteristic equation is the scalar LP11 equation;
@@ -851,6 +1268,28 @@ Output (6 s):
   HG30   2.2 %
 output energy 21.25 nJ
 ```
+
+Figure (PyPlot):
+
+```julia
+using PyPlot
+projected = sum(coefficients[k] .* fields[:, :, k] for k in eachindex(coefficients))
+output = get_spectrally_summed_spatial_intensity(solution, props)
+images = (abs2.(beam), abs2.(projected), permutedims(output))   # all (y, x)
+names = ("launched beam", "its projection on 21 modes", "after 10 cm")
+fig, ax = subplots(1, 3, figsize=(6.5, 2.3), layout="constrained")
+for (panel, image, name) in zip(ax, images, names)
+    panel.imshow(image ./ maximum(image), extent=1e6 .* (x[1], x[end], y[1], y[end]),
+                 origin="lower", cmap="magma")
+    panel.set(xlim=(-20, 20), ylim=(-20, 20), xlabel="x (µm)", title=name)
+end
+ax[1].set_ylabel("y (µm)")
+savefig("beam_launch.png")
+```
+
+![Launched beam, its projection and the output near field](figures/beam_launch.png)
+
+*Intensity of the launched beam, of its projection on the 21 modes, and of the near field after 10 cm, each normalized to its peak. The off-centre beam swings across the core and back about every 1.1 mm (example 6), so the near field depends on where the fiber ends within that cycle; here it is close to the launch.*
 
 The offset excites the modes that vary along x, and the 21 modes capture
 99.9 % of the beam.

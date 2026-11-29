@@ -368,9 +368,11 @@ Every correction that changes numbers relative to v0 is listed under
   ensembles, CP compression) and other common tasks (pulse shaping by
   gradient ascent, design gradients, amplifier noise figure, quadrature
   squeezing, custom index profiles, bends, vector modes, launching a
-  free-space beam). `docs/run_examples.jl` runs every example, and
-  `docs/build_pdf.jl` rebuilds the PDF with LuaLaTeX from the two Markdown
-  files.
+  free-space beam). Each example and the quick start end with a short PyPlot
+  script and its figure (`docs/figures`). `docs/run_examples.jl` runs every
+  example and, in an environment with PyPlot such as the notebooks', redraws
+  the figures; `docs/build_pdf.jl` rebuilds the PDF with LuaLaTeX from the two
+  Markdown files.
 
 ### Added (previously only on unpublished branches)
 

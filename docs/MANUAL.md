@@ -39,6 +39,26 @@ solution = solve_mmgnlse(A0, parameters, 2.5e-4; saveat=0.1)  # 2,000 RK4IP step
 spectrum = get_spectral_field(solution)                       # final plane
 ```
 
+The spectra at the saved planes, drawn with PyPlot (each worked example in
+Part II has a figure script like this one):
+
+```julia
+using PyPlot
+λ = 1e9 .* wavelength_axis(grid, props.omega0)                 # nm
+fig, ax = subplots(figsize=(4.6, 2.6), layout="constrained")
+for z in solution.z
+    photons = photon_spectrum(solution; z, sum_modes=true)[:, 1, 1]
+    ax.plot(λ, 10log10.(photons ./ maximum(photons)), label="$(round(z; digits=1)) m")
+end
+ax.set(xlim=(880, 1280), ylim=(-50, 3), xlabel="wavelength (nm)", ylabel="spectrum (dB)")
+ax.legend()
+savefig("quick_start.png")
+```
+
+![Spectra of the quick start](figures/quick_start.png)
+
+*Spectrum summed over the modes at the saved planes of the quick start. The pulse broadens within the first 10 cm and changes little afterwards, once dispersion has stretched it and lowered its peak power.*
+
 Start Julia with threads (`julia -t auto`); the nonlinear kernels, ensembles
 and FFTs use them.
 
@@ -239,12 +259,16 @@ vacuum variance 1/4 for a unit-norm local oscillator.
 ## 10. Examples and tests
 
 The worked examples (`docs/EXAMPLES.md`, Part II of the PDF manual) are
-complete scripts. `julia -t auto --project=test docs/run_examples.jl` runs
-them and the quick start, each in a fresh module (pass section numbers or
-title words to run a subset); `julia docs/build_pdf.jl` rebuilds
-`docs/MANUAL.pdf` with LuaLaTeX. The notebooks in `example_notebooks/` use
-their own environment and a size switch, `PP_NOTEBOOK_SIZE = smoke | demo |
-full`; `run_notebooks.jl` runs them all and reports times. Tests: `julia -t 4
+complete scripts, each followed by a short PyPlot script for its figure.
+`julia -t auto --project=example_notebooks docs/run_examples.jl` runs them and
+the quick start, each in a fresh module, and saves the figures to
+`docs/figures` (PNG for the Markdown files, PDF for the manual); in an
+environment without PyPlot, such as `--project=test`, it runs the examples
+only. Pass section numbers or title words to run a subset.
+`julia docs/build_pdf.jl` rebuilds `docs/MANUAL.pdf` with LuaLaTeX. The
+notebooks in `example_notebooks/` use their own environment and a size
+switch, `PP_NOTEBOOK_SIZE = smoke | demo | full`; `run_notebooks.jl` runs them
+all and reports times. Tests: `julia -t 4
 --project=test test/runtests.jl` (about 10 minutes); regression references
 are regenerated with `julia --project=test test/regression/generate.jl` after
 intended changes.

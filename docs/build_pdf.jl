@@ -1,6 +1,8 @@
 # Build docs/MANUAL.pdf from docs/MANUAL.md (Part I, reference) and docs/EXAMPLES.md
 # (Part II, worked examples) with LuaLaTeX (TeX Live: lualatex, latexmk, Libertinus
-# and DejaVu fonts). Uses only the Markdown standard library.
+# and DejaVu fonts). Uses only the Markdown standard library. Figures come from
+# docs/figures (drawn by docs/run_examples.jl): an image alone in a paragraph becomes a
+# figure, and an italic paragraph right after it its caption.
 #
 #   julia docs/build_pdf.jl            # writes docs/build/manual.tex and docs/MANUAL.pdf
 
@@ -50,7 +52,16 @@ function inline(io, x::Markdown.Link)
     print(io, "}")
 end
 inline(io, x::AbstractVector) = foreach(y -> inline(io, y), x)
+inline(io, x::Markdown.Image) =
+    print(io, "\\includegraphics[max width=\\linewidth]{", figure_path(x.url), "}")
 inline(io, x) = print(io, escape_text(string(x)))
+
+# Figures are PNG files next to the Markdown (for GitHub); docs/run_examples.jl saves a
+# vector PDF copy of each, which the PDF manual uses when it exists.
+function figure_path(url)
+    stem = splitext(url)[1]
+    return isfile(joinpath(DOCS, stem * ".pdf")) ? stem * ".pdf" : url
+end
 
 # ---------------------------------------------------------------------------- blocks
 
@@ -136,7 +147,42 @@ function split_document(md)
     return title, content[1:first_section-1], content[first_section:end]
 end
 
-render(blocks) = (io = IOBuffer(); foreach(b -> block(io, b), blocks); String(take!(io)))
+"The only non-blank inline element of a paragraph if it has type `T`, else `nothing`."
+function lone(x, T)
+    x isa Markdown.Paragraph || return nothing
+    items = filter(y -> !(y isa AbstractString && isempty(strip(y))), x.content)
+    return length(items) == 1 && items[1] isa T ? items[1] : nothing
+end
+
+"An image alone in a paragraph is a figure; an italic paragraph after it is the caption."
+function figure(io, image, caption)
+    print(io, "\\par\\addvspace{4pt}\\noindent\\begin{minipage}{\\linewidth}\\centering\n")
+    inline(io, image)
+    print(io, "\n")
+    if caption !== nothing
+        print(io, "\\captionof{figure}{")
+        inline(io, caption.text)
+        print(io, "}\n")
+    end
+    print(io, "\\end{minipage}\\par\\addvspace{8pt}\n\n")
+end
+
+function render(blocks)
+    io = IOBuffer()
+    i = 1
+    while i <= length(blocks)
+        image = lone(blocks[i], Markdown.Image)
+        if image === nothing
+            block(io, blocks[i])
+            i += 1
+        else
+            caption = i < length(blocks) ? lone(blocks[i+1], Markdown.Italic) : nothing
+            figure(io, image, caption)
+            i += caption === nothing ? 1 : 2
+        end
+    end
+    return String(take!(io))
+end
 
 
 function git_description()
@@ -208,6 +254,11 @@ const PREAMBLE = raw"""
   {\par\addvspace{2pt}\PitonOptions{language=verbatim, background-color=outbg,
    font-command=\ttfamily\footnotesize}}
   {\par\addvspace{6pt}}
+\usepackage{graphicx}
+\usepackage[export]{adjustbox}
+\graphicspath{{../}}
+\usepackage{caption}
+\captionsetup{font=small, labelfont={sf,bf}, labelsep=period, skip=3pt}
 \usepackage[most]{tcolorbox}
 \newtcolorbox{notebox}[1]{colback=codebg, colframe=accent!60, boxrule=0.6pt,
   arc=2pt, fonttitle=\sffamily\bfseries, title=#1}
