@@ -1,6 +1,6 @@
 # Example notebooks: `demo` runs
 
-Written by `run_notebooks.jl` on 2026-11-28 18:37. Machine: Apple M5, 10 cores (Sys.CPU_THREADS = 4), 32 GB memory, Julia 1.12.5, Darwin. Each notebook ran in a fresh process with `PP_NOTEBOOK_SIZE=demo`; `script` runs the code cells as a script, `nbconvert` executes the notebook in Jupyter. The load average (1 min) at the start and end of each run shows how busy the machine was.
+Written by `run_notebooks.jl` on 2026-11-29 08:53. Machine: Apple M5, 10 cores (Sys.CPU_THREADS = 4), 32 GB memory, Julia 1.12.5, Darwin. Each notebook ran in a fresh process with `PP_NOTEBOOK_SIZE=demo`; `script` runs the code cells as a script, `nbconvert` executes the notebook in Jupyter. The load average (1 min) at the start and end of each run shows how busy the machine was.
 
 | notebook | mode | status | wall time | threads | load start/end | started |
 |---|---|---|---|---|---|---|
@@ -12,10 +12,10 @@ Written by `run_notebooks.jl` on 2026-11-28 18:37. Machine: Apple M5, 10 cores (
 | `cpu_versions/cp_decomp_modecount_cpu` | nbconvert | pass | 6.6 min | 4 | 3.7 / 5.8 | 2026-11-28T18:17 |
 | `cpu_versions/cp_decomposition_30mode_soliton_cpu` | nbconvert | pass | 2.4 min | 4 | 5.8 / 6.9 | 2026-11-28T18:24 |
 | `cpu_versions/full_field_vs_cp_modal_cpu` | nbconvert | pass | 1.7 min | 4 | 6.9 / 5.6 | 2026-11-28T18:26 |
-| `cpu_versions/manymode_prop_cpu` | nbconvert | pass | 4.6 min | 4 | 5.6 / 3.2 | 2026-11-28T18:28 |
+| `cpu_versions/manymode_prop_cpu` | nbconvert | pass | 7.4 min | 4 | 12.5 / 9.4 | 2026-11-29T08:46 |
 | `cpu_versions/stochastic_example_cpu` | nbconvert | pass | 4.6 min | 4 | 3.2 / 6.2 | 2026-11-28T18:32 |
 
-Total wall time: 28.5 min for 10 notebooks.
+Total wall time: 31.3 min for 10 notebooks.
 
 ## Key results
 
@@ -107,9 +107,9 @@ The `RESULT` lines that each notebook prints at its end.
 ### `cpu_versions/manymode_prop_cpu`
 
 - `energy_ratio` = 1.0000261881313355
-- `ms_per_step` = 831.3
-- `properties_seconds` = 51.5
-- `run_seconds` = 83.1
+- `ms_per_step` = 1333.1
+- `properties_seconds` = 74.9
+- `run_seconds` = 133.3
 
 ### `cpu_versions/stochastic_example_cpu`
 
