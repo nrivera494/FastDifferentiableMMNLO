@@ -278,6 +278,33 @@ Every correction that changes numbers relative to v0 is listed under
   - dense and nodal overlaps agree (1e-8); Float32 agrees to 2e-3;
   - 6,000–12,000-trajectory ensembles (Kerr with loss; Kerr, Raman and loss in
     two modes) agree within five standard errors.
+- **Gradients of the noise**, `noise_gradient(observable, forward;
+  noise_model, efficiency, parameter_gradients, kick)`. The gradient of the
+  linearized variance (the `quantum_covariance` number, every source
+  included) with respect to the initial field and, with
+  `parameter_gradients=true`, β (Taylor and per frequency), α, gain (z-constant
+  profiles) and n2; the mean and its gradients come with it, so Fano factors
+  and signal-to-noise ratios are differentiable. Method: each noise increment
+  is replaced by the deterministic kick it pairs with in the adjoint
+  (`ε C_k λ_k`; for the multiplicative Raman bath `ε M_k(u) K_k R_k`), so the
+  variance is the first-order response of the observable to the kicks and its
+  gradient is `(∇Õ(+ε) − ∇Õ(−ε))/ε` from two adjoints of kicked runs, which
+  carry the field dependence of the Raman noise. Explicit terms are added
+  where a noise strength depends on a parameter (Raman bath ∝ 1/n2;
+  loss/gain reservoir rates). Cost: one forward and adjoint that store every
+  plane plus two kicked forward and adjoint pairs; three trajectories of
+  memory (guarded by `max_bytes`); RK4IP, Float64, CPU, no bends. Tests
+  (`test/noise_gradient.jl`): variance and sources equal `quantum_covariance`
+  to 1e-12; gradients with respect to the input field, β2, β3, n2, α and gain
+  match Richardson-extrapolated finite differences of `quantum_covariance` to
+  1e-6 (single mode with Raman, with loss and gain, with a detector on a
+  homodyne quadrature, two coupled modes on a nodal overlap, an
+  interferometer port).
+- **`CombinedPhotonNumber(coefficients; filter)`** observable: the photon
+  number of a linear combination of modes and polarizations, such as one port
+  of an interferometer whose arms are propagated as modes that do not
+  interact (a diagonal overlap). Its linearized variance from one two-mode
+  run equals the sum over two separate single-mode arms (1e-9, tested).
 - **Weak-guidance vector modes**, `compute_fiber_properties(fiber, material,
   num_modes; polarization=:vector)` for `StepIndex` and `GRIN` (LP basis).
   Complete LP groups map onto HE, EH, TE and TM modes (Snyder–Young

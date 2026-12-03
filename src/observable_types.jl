@@ -61,3 +61,19 @@ struct HomodyneQuadrature{L} <: AbstractObservable
 end
 HomodyneQuadrature(local_oscillator; phase=0.0) =
     HomodyneQuadrature(local_oscillator, Float64(phase))
+
+"""
+    CombinedPhotonNumber(coefficients; filter=1.0)
+
+Photon number `Σ_ω filter(ω) |Σ_{m,p} c_{mp} B_{mp}(ω)|²` of a linear combination
+of modes and polarizations, such as one output port of an interferometer or a
+beamsplitter that recombines fields propagated as separate modes (`B = sqrt(w)
+Aω`, photon units). `coefficients` is a number, a vector over modes or a
+(mode × polarization) matrix; `filter` a real number or a real vector over
+frequency (centered order). A lossless port has `Σ |c|² = 1`.
+"""
+struct CombinedPhotonNumber{C,F} <: AbstractObservable
+    coefficients::C
+    filter::F
+end
+CombinedPhotonNumber(coefficients; filter=1.0) = CombinedPhotonNumber(coefficients, filter)

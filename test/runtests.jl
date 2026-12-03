@@ -15,6 +15,7 @@ using PulsePropagation
     include("ensembles.jl")
     include("quantum_noise.jl")
     include("quantum_covariance.jl")
+    include("noise_gradient.jl")
     include("vector_modes.jl")
     include("parameter_gradients.jl")
     include("overlap_auto.jl")

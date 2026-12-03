@@ -38,6 +38,7 @@ include("observable_types.jl")
 include("mmgnlse_observables.jl")
 include("mmgnlse_autodiff.jl")
 include("detection.jl")
+include("noise_gradient.jl")
 
 export TimeGrid,
        DegreesOfFreedom,
@@ -165,7 +166,10 @@ export TimeGrid,
        RamanBath,
        quantum_covariance,
        QuantumCovariance,
+       noise_gradient,
+       NoiseGradient,
        HomodyneQuadrature,
+       CombinedPhotonNumber,
        photon_statistics,
        apply_detection,
        gaussian_pulse,

@@ -733,3 +733,58 @@ function terminal_condition(observable::HomodyneQuadrature, solution::MMGNLSESol
     weights = reshape(sqrt.(_mmgnlse_photon_weights(solution.parameters)), :, 1, 1)
     return (cis(observable.phase) / 2) .* L .* weights
 end
+
+function _combined_coefficients(observable::CombinedPhotonNumber, target)
+    c = observable.coefficients
+    c = c isa Number ? fill(c, 1, 1) : c
+    c isa AbstractArray{<:Number} && 1 <= ndims(c) <= 2 || throw(ArgumentError(
+        "coefficients must be a number, a vector over modes or a (mode × polarization) matrix."))
+    c = reshape(ComplexF64.(Array(c)), 1, size(c, 1), ndims(c) == 2 ? size(c, 2) : 1)
+    for axis in 2:3
+        size(c, axis) in (1, target[axis]) || throw(DimensionMismatch(
+            "coefficients axis $(axis - 1) has size $(size(c, axis)); expected 1 or " *
+            "$(target[axis])."))
+    end
+    result = zeros(ComplexF64, 1, target[2], target[3])
+    result .= c
+    return result
+end
+
+function _combined_filter(observable::CombinedPhotonNumber, nt)
+    f = observable.filter
+    f isa Real && return fill(float(f), nt)
+    f isa AbstractVector{<:Real} && length(f) == nt || throw(ArgumentError(
+        "filter must be a real number or a real vector over the $nt frequencies."))
+    all(isfinite, f) || throw(ArgumentError("filter entries must be finite."))
+    return float.(collect(f))
+end
+
+# Combined photon-unit field Σ c B per frequency, with the coefficients and sqrt(w).
+function _combined_field(observable::CombinedPhotonNumber, spectrum, parameters)
+    c = _combined_coefficients(observable, ntuple(axis -> size(spectrum, axis), 3))
+    sw = sqrt.(_mmgnlse_photon_weights(parameters))
+    return vec(sum(c .* spectrum; dims=(2, 3))) .* sw, c, sw
+end
+
+function value(observable::CombinedPhotonNumber, solution::MMGNLSESolution; z=:final)
+    spectrum = get_spectral_field(solution; z=z)
+    combined, _, _ = _combined_field(observable, spectrum, solution.parameters)
+    return real(sum(_combined_filter(observable, size(spectrum, 1)) .* abs2.(combined)))
+end
+
+function value(observable::CombinedPhotonNumber, solution::MMGNLSEStochasticSolution)
+    spectrum = get_spectral_field(solution)
+    f = _combined_filter(observable, size(spectrum, 1))
+    return _mmgnlse_trajectory_values(spectrum) do trajectory
+        combined, _, _ = _combined_field(observable, trajectory, solution.parameters)
+        real(sum(f .* abs2.(combined)))
+    end
+end
+
+function terminal_condition(observable::CombinedPhotonNumber, solution::MMGNLSESolution;
+                            z=:final)
+    spectrum = get_spectral_field(solution; z=z)
+    combined, c, sw = _combined_field(observable, spectrum, solution.parameters)
+    f = _combined_filter(observable, size(spectrum, 1))
+    return reshape(f .* sw .* combined, :, 1, 1) .* conj.(c)
+end

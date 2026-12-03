@@ -240,6 +240,23 @@ where the ensemble injects it; `by_step=true` adds the per-plane variance
 budget. The linearization fails for observables whose mean field vanishes
 (an empty mode has a zero photon-number adjoint); use ensembles there.
 
+**Gradients of the noise.** `noise_gradient` differentiates the linearized
+variance with respect to the initial field and, optionally, the fiber
+parameters, at about four times the cost of one `quantum_covariance` call:
+```julia
+g = noise_gradient(obs, solution; noise_model, efficiency=0.9, parameter_gradients=true)
+g.variance; g.mean                     # as quantum_covariance and value
+g.initial                              # dVar/dconj(Aω(0)), centered
+g.mean_initial                         # dO/dconj(Aω(0))
+g.parameters.beta; g.parameters.n2     # dVar/dβ, dVar/dn2 (also alpha, gain)
+fano_gradient = (g.initial .- (g.variance / g.mean) .* g.mean_initial) ./ g.mean
+```
+Each noise increment is replaced by the deterministic kick it pairs with in
+the adjoint; the gradient is the difference of two adjoints of kicked runs.
+It needs an RK4IP Float64 forward solution and stores three trajectories.
+`CombinedPhotonNumber(c; filter)` is the photon number of `Σ c_m B_m`, such as
+an interferometer port whose arms run as non-interacting modes.
+
 **Detection.** `photon_statistics(ensemble, filters...; efficiency)` gives
 normally ordered count means and covariances (Wigner to normal ordering,
 detector partition noise, batch errors). `apply_detection(ensemble, η)` adds
