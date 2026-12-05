@@ -1,7 +1,7 @@
 # v1 plan
 
-This is the working plan for the `v1` branch, which stays local until we decide
-to push. `main` and tag `v0.1.0` keep v0 public and unchanged. Corrections and
+This is the working plan for the `v1` branch, public on GitHub since
+5 December 2026. `main` and tag `v0.1.0` keep v0 unchanged. Corrections and
 behaviour changes go into `NEWS.md` as they land.
 
 ## Goals
