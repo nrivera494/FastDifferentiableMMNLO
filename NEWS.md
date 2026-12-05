@@ -455,11 +455,15 @@ Every correction that changes numbers relative to v0 is listed under
   are now split into modes even and odd under y → −y and every sign follows a
   fixed probe; two start vectors give the same basis to 4e-15. The saved GPU
   spectra (`benchmark_data/full_field_versus_modal`) come from the old launch,
-  which cannot be repeated: at full size, CPU runs in two valid bases differ by
-  14 % (mode-summed spectrum) and 21 % (group spectra), as much as each
-  differs from the GPU results (5–10 %, 13–20 %), while those agree with each
-  other to 3–9e-4. The broadening agrees (mean wavelength within 2 nm, rms
-  width within 7 %). A one-to-one check needs the GPU notebook rerun.
+  which was not saved. The GPU notebook's printout of modes 1–3 and 148–150
+  matches this code's basis in pair orientation (both runs start Arpack from
+  one vector) but not in all signs and pair orders, so that launch is one of
+  256 distinguishable sign and order choices for modes 7–14. At full size, CPU
+  runs in two valid bases differ by 14 % (mode-summed spectrum) and 21 %
+  (group spectra), as much as each differs from the GPU results (5–10 %,
+  13–20 %), while those agree with each other to 3–9e-4. The broadening agrees
+  (mean wavelength within 2 nm, rms width within 7 %). The one-to-one check is
+  open (see Known issues).
 
 ### Known issues
 
@@ -484,6 +488,12 @@ Every correction that changes numbers relative to v0 is listed under
   therefore change between machines and under negligible parameter changes;
   propagation constants, sums over degenerate groups and launches built by
   projecting a field are unaffected.
+- **`full_field_vs_cp`: the CPU–GPU comparison is not yet one-to-one.** The
+  saved GPU spectra come from a launch that was not saved (see Examples). To
+  settle it, rerun the GPU notebook with the reproducible gauge (about 25–40
+  min on an H100), or propagate the 256 candidate launches on the CPU (19 min
+  each at the notebook's step) and keep the one that matches the GPU results
+  to about 1e-3.
 
 ### Removed
 
